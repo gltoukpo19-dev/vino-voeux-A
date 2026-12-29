@@ -1,0 +1,761 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Field, Icon, ProgressBar, SectionTitle, Spinner, useToast } from "@/components/ui";
+import { StarField } from "@/components/StarField";
+import { api } from "@/lib/client-api";
+import type { ClientAsset, ClientCampaign } from "@/lib/client-types";
+import { THEMES } from "@/lib/verse-bank";
+import { DEFAULT_WHATSAPP_TEMPLATE } from "@/lib/whatsapp";
+import {
+  MAX_MESSAGE_WORDS,
+  countWords,
+  cn,
+  formatDate,
+  parseInputDateTime,
+  toInputDateTime,
+} from "@/lib/utils";
+
+const STEPS = [
+  { id: 1, label: "Informations générales", icon: "campaign" as const },
+  { id: 2, label: "Médias", icon: "media" as const },
+  { id: 3, label: "Message de vœux", icon: "edit" as const },
+  { id: 4, label: "Parole biblique", icon: "book" as const },
+  { id: 5, label: "Aperçu et publication", icon: "sparkles" as const },
+];
+
+type FormState = {
+  name: string;
+  year: number;
+  senderName: string;
+  signature: string;
+  startDate: string;
+  endDate: string;
+  defaultMessage: string;
+  whatsappTemplate: string;
+  mediaMode: "photo" | "video" | "both";
+  photoAssetId: string;
+  videoAssetId: string;
+  audioAssetId: string;
+  logoAssetId: string;
+  themes: string[];
+  autoVerse: boolean;
+  verseTranslation: string;
+  backgroundStyle: string;
+  accentColor: string;
+  status: "draft" | "active" | "closed";
+};
+
+const EMPTY: FormState = {
+  name: "",
+  year: new Date().getFullYear() + 1,
+  senderName: "",
+  signature: "",
+  startDate: "",
+  endDate: "",
+  defaultMessage: "",
+  whatsappTemplate: DEFAULT_WHATSAPP_TEMPLATE,
+  mediaMode: "photo",
+  photoAssetId: "",
+  videoAssetId: "",
+  audioAssetId: "",
+  logoAssetId: "",
+  themes: ["esperance", "renouveau", "paix"],
+  autoVerse: true,
+  verseTranslation: "Louis Segond 1910 (domaine public)",
+  backgroundStyle: "nuit-etoilee",
+  accentColor: "#eec364",
+  status: "draft",
+};
+
+export function CampaignWizard({
+  campaign,
+  defaults,
+}: {
+  campaign?: ClientCampaign | null;
+  defaults?: { senderName: string; signature: string };
+}) {
+  const router = useRouter();
+  const { notify, element } = useToast();
+  const [step, setStep] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [assets, setAssets] = useState<ClientAsset[]>([]);
+  const [verseCounts, setVerseCounts] = useState<Record<string, number>>({});
+  const [form, setForm] = useState<FormState>(() => {
+    if (campaign) {
+      return {
+        ...EMPTY,
+        ...campaign,
+        startDate: toInputDateTime(campaign.startDate),
+        endDate: toInputDateTime(campaign.endDate),
+        photoAssetId: campaign.photoAssetId ?? "",
+        videoAssetId: campaign.videoAssetId ?? "",
+        audioAssetId: campaign.audioAssetId ?? "",
+        logoAssetId: campaign.logoAssetId ?? "",
+      };
+    }
+    return {
+      ...EMPTY,
+      senderName: defaults?.senderName ?? "",
+      signature: defaults?.signature ?? "",
+      name: `Vœux ${new Date().getFullYear() + 1} — VINO-ESVI`,
+    };
+  });
+
+  const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
+    setForm((prev) => ({ ...prev, [key]: value }));
+
+  const loadLibrary = useCallback(async () => {
+    try {
+      const data = await api.get<{ assets: ClientAsset[] }>("/api/media");
+      setAssets(data.assets);
+      const counts: Record<string, number> = {};
+      const versesData = await api.get<{ verses: Array<{ theme: string }> }>("/api/verses");
+      versesData.verses.forEach((verse) => {
+        counts[verse.theme] = (counts[verse.theme] ?? 0) + 1;
+      });
+      setVerseCounts(counts);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erreur de chargement", "error");
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    void loadLibrary();
+  }, [loadLibrary]);
+
+  const words = countWords(form.defaultMessage);
+  const images = assets.filter((asset) => asset.kind === "image");
+  const videos = assets.filter((asset) => asset.kind === "video");
+  const audios = assets.filter((asset) => asset.kind === "audio");
+  const logos = assets.filter((asset) => asset.kind === "logo" || asset.kind === "image");
+
+  const selectedPhoto = assets.find((asset) => asset.id === form.photoAssetId) ?? null;
+  const selectedAudio = assets.find((asset) => asset.id === form.audioAssetId) ?? null;
+  const selectedLogo = assets.find((asset) => asset.id === form.logoAssetId) ?? null;
+
+  const availableVerses = useMemo(
+    () => form.themes.reduce((total, theme) => total + (verseCounts[theme] ?? 0), 0),
+    [form.themes, verseCounts],
+  );
+
+  const errors = useMemo(() => {
+    const list: Record<string, string> = {};
+    if (form.name.trim().length < 3) list.name = "Nom de campagne obligatoire (3 caractères minimum).";
+    if (words > MAX_MESSAGE_WORDS) list.message = `Message de ${words} mots : la limite est de ${MAX_MESSAGE_WORDS} mots.`;
+    const start = parseInputDateTime(form.startDate);
+    const end = parseInputDateTime(form.endDate);
+    if (start && end && end <= start) list.endDate = "La date d'expiration doit être postérieure à la date de début.";
+    if (form.mediaMode !== "video" && !form.photoAssetId) list.photo = "Sélectionnez une photographie (ou passez en mode vidéo seule).";
+    if (form.mediaMode !== "photo" && !form.videoAssetId) list.video = "Sélectionnez une vidéo (ou passez en mode photo seule).";
+    if (form.autoVerse && form.themes.length === 0) list.themes = "Choisissez au moins un thème biblique.";
+    if (form.autoVerse && availableVerses === 0) list.verses = "Aucun verset disponible pour ces thèmes : ajoutez-en dans la banque.";
+    return list;
+  }, [availableVerses, form, words]);
+
+  const upload = async (file: File, kind: "image" | "video" | "audio" | "logo") => {
+    setBusy(true);
+    try {
+      const data = new FormData();
+      data.set("file", file);
+      data.set("kind", kind);
+      data.set("title", file.name.replace(/\.[^.]+$/, ""));
+      const result = await api.post<{ asset: ClientAsset; report: string[] }>("/api/media", data);
+      setAssets((prev) => [result.asset, ...prev]);
+      if (kind === "image") set("photoAssetId", result.asset.id);
+      if (kind === "video") set("videoAssetId", result.asset.id);
+      if (kind === "audio") set("audioAssetId", result.asset.id);
+      if (kind === "logo") set("logoAssetId", result.asset.id);
+      notify(`Fichier contrôlé et enregistré : ${result.asset.title}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Contrôle du fichier échoué", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = async () => {
+    if (Object.keys(errors).length) {
+      notify(Object.values(errors)[0], "error");
+      const firstKey = Object.keys(errors)[0];
+      if (["name", "startDate", "endDate"].includes(firstKey)) setStep(1);
+      else if (["photo", "video"].includes(firstKey)) setStep(2);
+      else if (firstKey === "message") setStep(3);
+      else if (["themes", "verses"].includes(firstKey)) setStep(4);
+      return;
+    }
+    setSaving(true);
+    try {
+      const payload = {
+        ...form,
+        startDate: form.startDate || null,
+        endDate: form.endDate || null,
+        photoAssetId: form.photoAssetId || null,
+        videoAssetId: form.videoAssetId || null,
+        audioAssetId: form.audioAssetId || null,
+        logoAssetId: form.logoAssetId || null,
+      };
+      if (campaign) {
+        await api.patch(`/api/campaigns/${campaign.id}`, payload);
+        notify("Campagne mise à jour");
+        router.push(`/admin/campaigns/${campaign.id}`);
+      } else {
+        const data = await api.post<{ campaign: ClientCampaign }>("/api/campaigns", payload);
+        notify("Campagne créée : ajoutez maintenant vos destinataires");
+        router.push(`/admin/campaigns/${data.campaign.id}`);
+      }
+      router.refresh();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Enregistrement impossible", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const canNext = step === 1 ? !errors.name : step === 3 ? !errors.message : step === 4 ? !errors.themes && !errors.verses : true;
+
+  return (
+    <div>
+      {element}
+      <SectionTitle
+        title={campaign ? "Modifier la campagne" : "Nouvelle campagne de vœux"}
+        subtitle="Cinq étapes : informations générales, médias contrôlés, message (300 mots maximum), sélection automatique des versets, aperçu et publication."
+        icon={campaign ? "edit" : "plus"}
+        action={
+          campaign ? (
+            <a className="btn btn-ghost" href={`/admin/campaigns/${campaign.id}`}>
+              <Icon name="arrowLeft" className="h-4 w-4" /> Retour à la campagne
+            </a>
+          ) : null
+        }
+      />
+
+      {/* Fil d'étapes */}
+      <ol className="panel mb-6 flex flex-wrap gap-1 p-2">
+        {STEPS.map((item) => (
+          <li key={item.id} className="min-w-[150px] flex-1">
+            <button
+              type="button"
+              onClick={() => setStep(item.id)}
+              className={cn(
+                "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs transition-colors",
+                step === item.id
+                  ? "bg-gold-400/15 text-gold-100 ring-1 ring-gold-400/40"
+                  : "text-cream/55 hover:bg-white/5 hover:text-cream",
+              )}
+            >
+              <span
+                className={cn(
+                  "grid h-6 w-6 shrink-0 place-items-center rounded-full border text-[0.65rem]",
+                  step === item.id ? "border-gold-400/60 bg-gold-400/20 text-gold-100" : "border-white/15 text-cream/60",
+                )}
+              >
+                {item.id}
+              </span>
+              <span className="truncate">{item.label}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="panel p-6">
+          {/* ---------- Étape 1 ---------- */}
+          {step === 1 ? (
+            <div className="space-y-5">
+              <h2 className="serif text-2xl text-cream">Informations générales</h2>
+              <Field label="Nom de la campagne *" error={errors.name}>
+                <input className="input" value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="Vœux de Nouvel An 2027" />
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Année concernée *">
+                  <input
+                    className="input"
+                    type="number"
+                    min={1990}
+                    max={2200}
+                    value={form.year}
+                    onChange={(event) => set("year", Number(event.target.value))}
+                  />
+                </Field>
+                <Field label="Nom de l'expéditeur *">
+                  <input className="input" value={form.senderName} onChange={(event) => set("senderName", event.target.value)} placeholder="Guy Landry Toukpo-Berger" />
+                </Field>
+              </div>
+              <Field label="Signature personnalisée" hint="Affichée sous le nom de l'expéditeur sur la carte.">
+                <input className="input" value={form.signature} onChange={(event) => set("signature", event.target.value)} placeholder="Ministère VINO-ESVI — Vie Nouvelle Espérance Vivante" />
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Date de début">
+                  <input className="input" type="datetime-local" value={form.startDate} onChange={(event) => set("startDate", event.target.value)} />
+                </Field>
+                <Field label="Date de fin / expiration des liens" error={errors.endDate} hint="Après cette date, la carte affiche un message d'expiration.">
+                  <input className="input" type="datetime-local" value={form.endDate} onChange={(event) => set("endDate", event.target.value)} />
+                </Field>
+              </div>
+              <Field label="Statut de la campagne">
+                <div className="flex flex-wrap gap-2">
+                  {(["draft", "active", "closed"] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      onClick={() => set("status", status)}
+                      className={cn("btn btn-sm", form.status === status ? "btn-gold" : "btn-ghost")}
+                    >
+                      {status === "draft" ? "Brouillon" : status === "active" ? "Active" : "Clôturée"}
+                    </button>
+                  ))}
+                </div>
+              </Field>
+            </div>
+          ) : null}
+
+          {/* ---------- Étape 2 ---------- */}
+          {step === 2 ? (
+            <div className="space-y-6">
+              <div>
+                <h2 className="serif text-2xl text-cream">Médias de la carte</h2>
+                <p className="mt-1 text-sm text-cream/55">
+                  Choisissez de présenter une photo seule, une vidéo seule, ou les deux ensemble. Chaque fichier est
+                  contrôlé (extension, type MIME, taille, signature binaire) avant enregistrement.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {([
+                  { value: "photo", label: "Photo seule", icon: "image" as const },
+                  { value: "video", label: "Vidéo seule", icon: "video" as const },
+                  { value: "both", label: "Photo + vidéo", icon: "sparkles" as const },
+                ] as const).map((mode) => (
+                  <button
+                    key={mode.value}
+                    type="button"
+                    onClick={() => set("mediaMode", mode.value)}
+                    className={cn("btn btn-sm", form.mediaMode === mode.value ? "btn-gold" : "btn-ghost")}
+                  >
+                    <Icon name={mode.icon} className="h-4 w-4" /> {mode.label}
+                  </button>
+                ))}
+              </div>
+
+              <MediaPicker
+                title="Photographie"
+                icon="image"
+                assets={images}
+                selectedId={form.photoAssetId}
+                onSelect={(id) => set("photoAssetId", id)}
+                onUpload={(file) => void upload(file, "image")}
+                busy={busy}
+                error={errors.photo}
+                accept="image/*"
+              />
+
+              {form.mediaMode !== "photo" ? (
+                <MediaPicker
+                  title="Vidéo"
+                  icon="video"
+                  assets={videos}
+                  selectedId={form.videoAssetId}
+                  onSelect={(id) => set("videoAssetId", id)}
+                  onUpload={(file) => void upload(file, "video")}
+                  busy={busy}
+                  error={errors.video}
+                  accept="video/*"
+                />
+              ) : null}
+
+              <MediaPicker
+                title="Musique de fond"
+                icon="music"
+                assets={audios}
+                selectedId={form.audioAssetId}
+                onSelect={(id) => set("audioAssetId", id)}
+                onUpload={(file) => void upload(file, "audio")}
+                busy={busy}
+                accept="audio/*"
+                optional
+              />
+
+              <MediaPicker
+                title="Logo affiché sur la carte"
+                icon="star"
+                assets={logos}
+                selectedId={form.logoAssetId}
+                onSelect={(id) => set("logoAssetId", id)}
+                onUpload={(file) => void upload(file, "logo")}
+                busy={busy}
+                accept="image/*"
+                optional
+              />
+
+              <p className="text-xs text-cream/45">
+                Bibliothèque : {images.length} image(s), {videos.length} vidéo(s), {audios.length} audio(s). Gérez vos
+                fichiers dans <a className="text-gold-300 underline" href="/admin/medias">Bibliothèque multimédia</a>.
+              </p>
+            </div>
+          ) : null}
+
+          {/* ---------- Étape 3 ---------- */}
+          {step === 3 ? (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 className="serif text-2xl text-cream">Message de vœux</h2>
+                  <p className="mt-1 text-sm text-cream/55">Message commun à tous les destinataires de la campagne.</p>
+                </div>
+                <div className="text-right">
+                  <p className={cn("serif text-2xl", words > MAX_MESSAGE_WORDS ? "text-rose-300" : "text-gold-200")}>
+                    {words}
+                    <span className="text-base text-cream/45"> / {MAX_MESSAGE_WORDS} mots</span>
+                  </p>
+                </div>
+              </div>
+              <ProgressBar value={Math.min(100, Math.round((words / MAX_MESSAGE_WORDS) * 100))} />
+              <Field label="Message *" error={errors.message}>
+                <textarea
+                  className="textarea min-h-56 leading-relaxed"
+                  value={form.defaultMessage}
+                  onChange={(event) => set("defaultMessage", event.target.value)}
+                  placeholder="Bien-aimé(e), en cette saison nouvelle…"
+                />
+              </Field>
+
+              <div className="border-t border-white/8 pt-5">
+                <h3 className="serif text-xl text-cream">Modèle du message WhatsApp</h3>
+                <p className="mt-1 text-xs text-cream/50">
+                  Jetons disponibles : <code className="text-gold-200">{"{prenom} {nom} {lien} {expediteur} {annee} {campagne} {verset} {reference} {message}"}</code>
+                </p>
+                <textarea
+                  className="textarea mt-3 min-h-32"
+                  value={form.whatsappTemplate}
+                  onChange={(event) => set("whatsappTemplate", event.target.value)}
+                />
+                <button type="button" className="btn btn-ghost btn-sm mt-2" onClick={() => set("whatsappTemplate", DEFAULT_WHATSAPP_TEMPLATE)}>
+                  <Icon name="refresh" className="h-3.5 w-3.5" /> Modèle par défaut
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {/* ---------- Étape 4 ---------- */}
+          {step === 4 ? (
+            <div className="space-y-5">
+              <div>
+                <h2 className="serif text-2xl text-cream">Parole biblique automatique</h2>
+                <p className="mt-1 text-sm text-cream/55">
+                  L'application identifie les thèmes de la campagne, choisit un verset approprié, l'associe à chaque
+                  destinataire et le conserve identique à chaque consultation du lien.
+                </p>
+              </div>
+
+              <label className="panel-soft flex items-start gap-3 p-4">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4 accent-gold-400"
+                  checked={form.autoVerse}
+                  onChange={(event) => set("autoVerse", event.target.checked)}
+                />
+                <span>
+                  <span className="block text-sm text-cream">Activer la sélection automatique des versets</span>
+                  <span className="mt-0.5 block text-xs text-cream/55">
+                    Répartition anti-répétition : les versets déjà attribués dans la campagne sont évités tant que la
+                    banque le permet.
+                  </span>
+                </span>
+              </label>
+
+              <div>
+                <span className="label">Thèmes associés à la campagne</span>
+                {errors.themes ? <p className="mb-2 text-xs text-rose-300">{errors.themes}</p> : null}
+                <div className="flex flex-wrap gap-2">
+                  {THEMES.map((theme) => {
+                    const active = form.themes.includes(theme.id);
+                    return (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        onClick={() =>
+                          set(
+                            "themes",
+                            active ? form.themes.filter((id) => id !== theme.id) : [...form.themes, theme.id],
+                          )
+                        }
+                        className={cn("btn btn-sm", active ? "btn-gold" : "btn-ghost")}
+                      >
+                        <span aria-hidden>{theme.emoji}</span> {theme.label}
+                        <span className="ml-1 text-[0.65rem] opacity-70">{verseCounts[theme.id] ?? 0}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="panel-soft space-y-2 p-4 text-sm">
+                <p className="flex items-center gap-2 text-cream/80">
+                  <Icon name="book" className="h-4 w-4 text-gold-300" />
+                  {availableVerses} verset(s) disponible(s) pour les thèmes sélectionnés.
+                </p>
+                <p className="text-xs text-cream/55">
+                  Traduction par défaut : <span className="text-gold-200">{form.verseTranslation}</span> — Louis Segond
+                  1910 est dans le domaine public, ce qui autorise librement son intégration. Toute autre traduction
+                  doit être vérifiée (licence) avant usage.
+                </p>
+                {errors.verses ? <p className="text-xs text-rose-300">{errors.verses}</p> : null}
+              </div>
+
+              <Field label="Mention de traduction affichée sur la carte">
+                <input className="input" value={form.verseTranslation} onChange={(event) => set("verseTranslation", event.target.value)} />
+              </Field>
+            </div>
+          ) : null}
+
+          {/* ---------- Étape 5 ---------- */}
+          {step === 5 ? (
+            <div className="space-y-5">
+              <h2 className="serif text-2xl text-cream">Aperçu et publication</h2>
+              <ul className="space-y-2 text-sm text-cream/70">
+                <li className="flex items-center gap-2">
+                  <Icon name={errors.name ? "alert" : "check"} className={cn("h-4 w-4", errors.name ? "text-rose-300" : "text-emerald-300")} />
+                  Campagne : {form.name || "—"} ({form.year})
+                </li>
+                <li className="flex items-center gap-2">
+                  <Icon name="clock" className="h-4 w-4 text-gold-300" />
+                  Période : {formatDate(form.startDate || null)} → {formatDate(form.endDate || null)}
+                </li>
+                <li className="flex items-center gap-2">
+                  <Icon name={form.mediaMode === "photo" ? "image" : form.mediaMode === "video" ? "video" : "sparkles"} className="h-4 w-4 text-gold-300" />
+                  Présentation : {form.mediaMode === "both" ? "photo + vidéo" : form.mediaMode === "video" ? "vidéo seule" : "photo seule"}
+                </li>
+                <li className="flex items-center gap-2">
+                  <Icon name="music" className="h-4 w-4 text-gold-300" />
+                  Musique : {selectedAudio ? selectedAudio.title : "aucune (la carte reste agréable sans son)"}
+                </li>
+                <li className="flex items-center gap-2">
+                  <Icon name="book" className="h-4 w-4 text-gold-300" />
+                  Versets : {form.autoVerse ? `${availableVerses} versets disponibles, sélection automatique` : "sélection manuelle désactivée"}
+                </li>
+                <li className="flex items-center gap-2">
+                  <Icon name={words > MAX_MESSAGE_WORDS ? "alert" : "check"} className={cn("h-4 w-4", words > MAX_MESSAGE_WORDS ? "text-rose-300" : "text-emerald-300")} />
+                  Message : {words} mot(s)
+                </li>
+              </ul>
+
+              {Object.keys(errors).length ? (
+                <div className="rounded-xl border border-rose-400/30 bg-rose-950/30 p-4">
+                  <p className="mb-2 flex items-center gap-2 text-sm text-rose-200">
+                    <Icon name="alert" className="h-4 w-4" /> À corriger avant publication
+                  </p>
+                  <ul className="list-inside list-disc space-y-1 text-xs text-rose-100/80">
+                    {Object.values(errors).map((message) => (
+                      <li key={message}>{message}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              <p className="text-xs leading-relaxed text-cream/50">
+                Après la création, vous ajouterez vos destinataires (manuellement ou par import CSV / Excel), puis
+                l'application générera automatiquement un lien individuel par personne et préparera les messages
+                WhatsApp.
+              </p>
+            </div>
+          ) : null}
+
+          {/* Navigation */}
+          <div className="mt-7 flex flex-wrap items-center gap-2 border-t border-white/8 pt-5">
+            <button type="button" className="btn btn-ghost" disabled={step === 1} onClick={() => setStep((value) => value - 1)}>
+              <Icon name="arrowLeft" className="h-4 w-4" /> Précédent
+            </button>
+            {step < 5 ? (
+              <button
+                type="button"
+                className="btn btn-outline-gold"
+                disabled={!canNext}
+                onClick={() => {
+                  if (!canNext) {
+                    notify(Object.values(errors)[0] ?? "Complétez cette étape", "error");
+                    return;
+                  }
+                  setStep((value) => value + 1);
+                }}
+              >
+                Suivant <Icon name="chevronRight" className="h-4 w-4" />
+              </button>
+            ) : null}
+            <button type="button" className="btn btn-gold ml-auto" disabled={saving} onClick={() => void submit()}>
+              {saving ? <Spinner className="h-4 w-4" /> : <Icon name="check" className="h-4 w-4" />}
+              {campaign ? "Enregistrer les modifications" : "Créer la campagne"}
+            </button>
+          </div>
+        </div>
+
+        {/* Aperçu en direct */}
+        <aside className="xl:sticky xl:top-24 xl:self-start">
+          <p className="label mb-2">Aperçu de la carte générée</p>
+          <PreviewCard form={form} photoUrl={selectedPhoto?.url ?? null} logoUrl={selectedLogo?.url ?? null} />
+          <p className="mt-3 text-xs leading-relaxed text-cream/45">
+            Aperçu fidèle à la fiche du destinataire : animation d'étoiles, prénom, titre « Mon Vœu pour Toi », média,
+            message, parole biblique et signature. L'aperçu réel (avec le lien individuel) est disponible dans l'onglet
+            « Aperçu » de la campagne.
+          </p>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function MediaPicker({
+  title,
+  icon,
+  assets,
+  selectedId,
+  onSelect,
+  onUpload,
+  busy,
+  error,
+  accept,
+  optional,
+}: {
+  title: string;
+  icon: "image" | "video" | "music" | "star";
+  assets: ClientAsset[];
+  selectedId: string;
+  onSelect: (id: string) => void;
+  onUpload: (file: File) => void;
+  busy: boolean;
+  error?: string;
+  accept: string;
+  optional?: boolean;
+}) {
+  return (
+    <div className="panel-soft p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-2 text-sm text-cream">
+          <Icon name={icon} className="h-4 w-4 text-gold-300" />
+          {title} {optional ? <span className="text-xs text-cream/40">(facultatif)</span> : null}
+        </p>
+        <label className="btn btn-ghost btn-sm cursor-pointer">
+          {busy ? <Spinner className="h-3.5 w-3.5" /> : <Icon name="upload" className="h-3.5 w-3.5" />}
+          Importer un fichier
+          <input
+            type="file"
+            accept={accept}
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) onUpload(file);
+              event.target.value = "";
+            }}
+          />
+        </label>
+      </div>
+      {error ? <p className="mb-2 text-xs text-rose-300">{error}</p> : null}
+      {assets.length === 0 ? (
+        <p className="text-xs text-cream/45">Aucun fichier dans la bibliothèque pour ce type.</p>
+      ) : (
+        <div className="scroll-slim flex gap-3 overflow-x-auto pb-2">
+          {assets.slice(0, 24).map((asset) => (
+            <button
+              key={asset.id}
+              type="button"
+              onClick={() => onSelect(selectedId === asset.id ? "" : asset.id)}
+              className={cn(
+                "group relative h-24 w-32 shrink-0 overflow-hidden rounded-xl border transition",
+                selectedId === asset.id ? "border-gold-400 ring-2 ring-gold-400/40" : "border-white/10 hover:border-gold-400/50",
+              )}
+              title={asset.title}
+            >
+              {asset.kind === "image" || asset.kind === "logo" ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={asset.url} alt={asset.title} className="h-full w-full object-cover" />
+              ) : asset.kind === "video" ? (
+                <video src={asset.url} className="h-full w-full object-cover" muted preload="metadata" />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center bg-night-800 text-gold-300">
+                  <Icon name="music" className="h-6 w-6" />
+                </span>
+              )}
+              <span className="absolute inset-x-0 bottom-0 truncate bg-night-950/80 px-2 py-1 text-[0.62rem] text-cream/80">
+                {asset.title}
+              </span>
+              {selectedId === asset.id ? (
+                <span className="absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-full bg-gold-400 text-night-950">
+                  <Icon name="check" className="h-3 w-3" strokeWidth={3} />
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PreviewCard({
+  form,
+  photoUrl,
+  logoUrl,
+}: {
+  form: FormState;
+  photoUrl: string | null;
+  logoUrl: string | null;
+}) {
+  return (
+    <div className="panel relative overflow-hidden p-0">
+      <div className="bg-cosmos relative min-h-[520px] overflow-hidden p-6">
+        <StarField stars={40} particles={8} seed={13} intensity={0.9} />
+        <div className="relative flex flex-col items-center text-center">
+          {logoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={logoUrl} alt="" className="h-14 w-14 rounded-full object-cover gold-ring" />
+          ) : null}
+          <p className="mt-4 text-[0.6rem] uppercase tracking-[0.3em] text-gold-300/80">
+            {form.name || "Nom de la campagne"} · {form.year}
+          </p>
+          <h3 className="serif mt-2 text-3xl font-semibold text-cream">
+            Mon Vœu <span className="gold-text">pour Toi</span>
+          </h3>
+          <p className="serif mt-1 text-xl italic text-gold-200">Prénom</p>
+
+          {photoUrl && form.mediaMode !== "video" ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={photoUrl} alt="" className="mt-5 h-40 w-full rounded-2xl border border-gold-400/25 object-cover" />
+          ) : null}
+          {form.mediaMode !== "photo" ? (
+            <div className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl border border-gold-400/20 bg-night-950/60 px-4 py-5 text-xs text-cream/60">
+              <Icon name="video" className="h-4 w-4 text-gold-300" /> Vidéo du destinataire
+            </div>
+          ) : null}
+
+          <p className="mt-5 line-clamp-6 text-left text-sm leading-relaxed text-cream/80">
+            {form.defaultMessage || "Votre message de vœux apparaîtra ici (300 mots maximum)."}
+          </p>
+
+          <div className="mt-5 w-full rounded-2xl border border-gold-400/25 bg-night-900/70 p-4">
+            <p className="text-[0.6rem] uppercase tracking-[0.25em] text-gold-300/75">Parole biblique</p>
+            <p className="serif mt-2 text-base italic leading-relaxed text-cream/90">
+              « Verset sélectionné automatiquement selon les thèmes de la campagne »
+            </p>
+            <p className="serif mt-2 text-sm font-semibold text-gold-300">Référence biblique</p>
+          </div>
+
+          <div className="mt-5 w-full">
+            <div className="mx-auto h-px w-24 bg-gradient-to-r from-transparent via-gold-400/60 to-transparent" />
+            <p className="serif mt-3 text-xl text-gold-200">{form.senderName || "Nom de l'expéditeur"}</p>
+            <p className="text-xs italic text-cream/60">{form.signature || "Signature personnalisée"}</p>
+          </div>
+
+          {form.audioAssetId ? (
+            <div className="mt-5 flex w-full items-center gap-2 rounded-xl border border-gold-400/25 bg-night-950/80 px-3 py-2 text-xs text-cream/70">
+              <Icon name="play" className="h-4 w-4 text-gold-300" /> Écouter mon message
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

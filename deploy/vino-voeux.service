@@ -1,0 +1,25 @@
+# ============================================================
+#  VINO Vœux — unité systemd (alternative à PM2)
+#  Installation :
+#    sudo cp deploy/vino-voeux.service /etc/systemd/system/
+#    sudo systemctl daemon-reload
+#    sudo systemctl enable --now vino-voeux
+#    systemctl status vino-voeux
+# ============================================================
+[Unit]
+Description=VINO Voeux - application de creation et distribution de voeux personnalises
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/var/www/vino-voeux
+EnvironmentFile=/var/www/vino-voeux/.env
+ExecStart=/usr/bin/npm run start
+Restart=always
+RestartSec=5
+StandardOutput=append:/var/log/vino-voeux/out.log
+StandardError=append:/var/log/vino-voeux/error.log
+
+[Install]
+WantedBy=multi-user.target

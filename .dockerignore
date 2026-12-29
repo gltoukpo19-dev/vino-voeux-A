@@ -1,0 +1,15 @@
+node_modules
+.next
+out
+uploads
+backups
+logs
+.env
+.env.local
+.git
+.gitignore
+*.log
+Dockerfile
+.dockerignore
+README.md
+DEPLOIEMENT.md

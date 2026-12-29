@@ -1,0 +1,491 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { StarField } from "@/components/StarField";
+import { Icon } from "@/components/ui";
+import { themeLabel } from "@/lib/verse-bank";
+import { copyText } from "@/lib/client-api";
+
+export type CardData = {
+  state: "ok" | "expired" | "not_started" | "not_found";
+  recipient: { firstName: string; lastName: string; personalMessage: string | null };
+  campaign: {
+    id: string;
+    name: string;
+    year: number;
+    senderName: string;
+    signature: string;
+    defaultMessage: string;
+    mediaMode: string;
+    backgroundStyle: string;
+    accentColor: string;
+    startDate: string | null;
+    endDate: string | null;
+  };
+  verse: { reference: string; text: string; theme: string; translation: string } | null;
+  media: {
+    photo: string | null;
+    video: string | null;
+    audio: string | null;
+    logo: string | null;
+    photoTitle: string | null;
+  };
+  view: { count: number };
+};
+
+function track(token: string, event: string) {
+  if (typeof fetch === "undefined") return;
+  fetch(`/api/v/${token}/view`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event }),
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
+export function CardExperience({ token, card }: { token: string; card: CardData }) {
+  const [phase, setPhase] = useState<"intro" | "story">(card.state === "ok" ? "intro" : "story");
+  const [stage, setStage] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(0.75);
+  const [audioFailed, setAudioFailed] = useState(false);
+  const [audioReady, setAudioReady] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [videoOk, setVideoOk] = useState(true);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const messageRef = useRef<HTMLDivElement | null>(null);
+  // Sans JavaScript (ou avant hydratation), la fiche est rendue intégralement :
+  // le contenu reste donc lisible quelle que soit la qualité de la connexion.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
+  const showPhoto = card.campaign.mediaMode !== "video" && Boolean(card.media.photo);
+  const showVideo = card.campaign.mediaMode !== "photo" && Boolean(card.media.video) && videoOk;
+  const paragraphs = useMemo(
+    () =>
+      (card.recipient.personalMessage?.trim()
+        ? [card.recipient.personalMessage.trim(), card.campaign.defaultMessage.trim()].filter(Boolean)
+        : [card.campaign.defaultMessage.trim()]).filter((text) => text.length > 0),
+    [card.campaign.defaultMessage, card.recipient.personalMessage],
+  );
+
+  /* Révélation progressive des séquences de la fiche */
+  useEffect(() => {
+    if (phase !== "story") return;
+    if (stage >= 5) return;
+    const timers = [600, 1500, 2400, 3300, 4200];
+    const timeout = setTimeout(() => setStage((value) => value + 1), timers[stage] ?? 900);
+    return () => clearTimeout(timeout);
+  }, [phase, stage]);
+
+  useEffect(() => {
+    if (phase === "story" && stage === 3 && card.verse) track(token, "verse");
+  }, [phase, stage, card.verse, token]);
+
+  const startAudio = useCallback(async () => {
+    const audio = audioRef.current;
+    if (!audio || audioFailed || !card.media.audio) return;
+    try {
+      audio.volume = volume;
+      audio.muted = false;
+      await audio.play();
+      setPlaying(true);
+      setMuted(false);
+      track(token, "music");
+    } catch {
+      setAudioFailed(true);
+    }
+  }, [audioFailed, card.media.audio, token, volume]);
+
+  const toggleAudio = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio || !card.media.audio) return;
+    if (audio.paused) {
+      void startAudio();
+    } else {
+      audio.pause();
+      setPlaying(false);
+    }
+  }, [card.media.audio, startAudio]);
+
+  const toggleMute = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.muted = !audio.muted;
+    setMuted(audio.muted);
+  }, []);
+
+  const openCard = useCallback(() => {
+    setPhase("story");
+    setStage(1);
+    track(token, "reveal");
+    void startAudio();
+  }, [startAudio, token]);
+
+  const skipAnimation = () => setStage(6);
+
+  const revealed = (index: number) => !mounted || (phase === "story" && stage >= index);
+
+  const shareLink = typeof window !== "undefined" ? window.location.href : "";
+
+  const onCopy = async () => {
+    const ok = await copyText(shareLink);
+    setCopied(ok);
+    setTimeout(() => setCopied(false), 2200);
+  };
+
+  const onShare = async () => {
+    const text = `Mon vœu pour toi — ${card.campaign.senderName}`;
+    if (typeof navigator !== "undefined" && navigator.share) {
+      try {
+        await navigator.share({ title: "VINO Vœux", text, url: shareLink });
+        track(token, "share");
+        return;
+      } catch {
+        /* annulé */
+      }
+    }
+    await onCopy();
+  };
+
+  /* ---------------- Carte expirée / pas encore ouverte ---------------- */
+  if (card.state !== "ok") {
+    return (
+      <main className="bg-cosmos relative flex min-h-screen items-center justify-center overflow-hidden px-6 py-16">
+        <StarField stars={50} particles={10} seed={3} />
+        <div className="panel anim-scale-in relative max-w-lg p-8 text-center">
+          {card.media.logo ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={card.media.logo} alt="Logo du ministère" className="mx-auto mb-5 h-20 w-20 rounded-full gold-ring object-cover" />
+          ) : null}
+          <h1 className="serif text-3xl font-semibold text-cream">
+            {card.state === "not_started" ? "Cette carte n'est pas encore ouverte" : "Ce lien a expiré"}
+          </h1>
+          <p className="mt-3 text-sm text-cream/65">
+            {card.state === "not_started"
+              ? `La campagne « ${card.campaign.name} » démarre le ${new Date(card.campaign.startDate ?? Date.now()).toLocaleDateString("fr-FR")}. Revenez à cette date pour découvrir votre vœu.`
+              : `Les liens de la campagne « ${card.campaign.name} » ont expiré le ${new Date(
+                  card.campaign.endDate ?? Date.now(),
+                ).toLocaleDateString("fr-FR")}. Contactez ${card.campaign.senderName || "l'expéditeur"} pour recevoir un nouveau lien.`}
+          </p>
+          <p className="mt-6 text-xs uppercase tracking-[0.2em] text-gold-300/70">
+            Ministère VINO-ESVI · Auteur : Guy Landry Toukpo-Berger
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  const firstName = card.recipient.firstName || "Bien-aimé(e)";
+
+  return (
+    <main className="bg-cosmos relative min-h-screen overflow-x-hidden">
+      <StarField stars={90} particles={22} seed={11} intensity={1} />
+      {card.media.audio ? (
+        <audio
+          ref={audioRef}
+          src={card.media.audio}
+          loop
+          preload="none"
+          onCanPlay={() => setAudioReady(true)}
+          onError={() => setAudioFailed(true)}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+        />
+      ) : null}
+
+      {/* ---------------- Écran d'accueil ---------------- */}
+      {mounted && phase === "intro" ? (
+        <section className="relative z-10 flex min-h-[100svh] flex-col items-center justify-center px-6 py-16 text-center">
+          {card.media.logo ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={card.media.logo}
+              alt="Emblème du ministère VINO-ESVI"
+              className="anim-scale-in h-24 w-24 rounded-full object-cover gold-ring anim-glow sm:h-28 sm:w-28"
+            />
+          ) : null}
+
+          <p className="anim-fade mt-8 text-[0.7rem] uppercase tracking-[0.42em] text-gold-300/80" style={{ animationDelay: "0.5s" }}>
+            Une attention personnelle pour
+          </p>
+
+          <h1 className="serif mt-4 text-5xl font-semibold leading-tight sm:text-7xl">
+            <span className="gold-text">
+              {firstName.split("").map((letter, index) => (
+                <span
+                  key={`${letter}-${index}`}
+                  className="anim-rise inline-block"
+                  style={{ animationDelay: `${0.9 + index * 0.09}s` }}
+                >
+                  {letter === " " ? "\u00A0" : letter}
+                </span>
+              ))}
+            </span>
+          </h1>
+
+          <div className="anim-fade mt-8 flex items-center gap-3 text-gold-200/80" style={{ animationDelay: "2s" }}>
+            <span className="h-px w-14 bg-gradient-to-r from-transparent to-gold-400/60" />
+            <Icon name="star" className="h-4 w-4" />
+            <span className="h-px w-14 bg-gradient-to-l from-transparent to-gold-400/60" />
+          </div>
+
+          <p className="anim-fade mt-4 max-w-md text-sm text-cream/70" style={{ animationDelay: "2.3s" }}>
+            {card.campaign.senderName ? `De la part de ${card.campaign.senderName}` : "Un message de vœux vous attend"}
+            {card.media.audio && !audioFailed ? " · avec une ambiance musicale" : ""}.
+          </p>
+
+          <div className="anim-rise mt-10 flex flex-col items-center gap-3" style={{ animationDelay: "2.6s" }}>
+            <button type="button" className="btn btn-gold anim-glow px-8 py-3 text-base" onClick={openCard}>
+              <Icon name="sparkles" className="h-5 w-5" />
+              Ouvrir ma carte
+            </button>
+            {card.media.audio && !audioFailed ? (
+              <p className="text-xs text-cream/50">Le son démarrera automatiquement · vous pouvez le couper à tout moment</p>
+            ) : (
+              <p className="text-xs text-cream/50">Fonctionne aussi sans son et avec une connexion lente</p>
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      {/* ---------------- Fiche de message ---------------- */}
+      {!mounted || phase === "story" ? (
+        <div className="relative z-10 mx-auto flex w-full max-w-3xl flex-col gap-10 px-5 pb-32 pt-10 sm:gap-14 sm:px-8">
+          <header
+            className={`text-center transition-all duration-1000 ${
+              revealed(1) ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0"
+            }`}
+          >
+            {card.media.logo ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={card.media.logo} alt="" className="mx-auto h-16 w-16 rounded-full object-cover gold-ring" />
+            ) : null}
+            <p className="mt-5 text-[0.68rem] uppercase tracking-[0.4em] text-gold-300/75">
+              {card.campaign.name} · {card.campaign.year}
+            </p>
+            <h1 className="serif mt-3 text-4xl font-semibold text-cream sm:text-6xl">
+              Mon Vœu <span className="gold-text">pour Toi</span>
+            </h1>
+            <p className="serif mt-2 text-2xl italic text-gold-200/90 sm:text-3xl">{firstName}</p>
+            <div className="mt-5 flex justify-center">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={skipAnimation}>
+                <Icon name="chevronDown" className="h-4 w-4" />
+                Tout afficher immédiatement
+              </button>
+            </div>
+          </header>
+
+          {/* Photographie / vidéo */}
+          {(showPhoto || showVideo) && (
+            <section
+              className={`transition-all duration-1000 ${
+                revealed(2) ? "translate-y-0 opacity-100" : "translate-y-8 opacity-0"
+              }`}
+            >
+              {showPhoto ? (
+                <figure className="relative overflow-hidden rounded-3xl border border-gold-400/25 shadow-[0_40px_90px_-40px_rgba(0,0,0,0.9)]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={card.media.photo ?? ""}
+                    alt={card.media.photoTitle ?? "Illustration de votre carte de vœux"}
+                    className="h-auto w-full object-cover"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-night-950/70 via-transparent to-transparent" />
+                  <div className="sheen pointer-events-none absolute inset-0 opacity-40" />
+                  {card.media.photoTitle ? (
+                    <figcaption className="absolute bottom-3 left-4 right-4 text-xs text-cream/80">
+                      {card.media.photoTitle}
+                    </figcaption>
+                  ) : null}
+                </figure>
+              ) : null}
+
+              {showVideo ? (
+                <div className="mt-6 overflow-hidden rounded-3xl border border-gold-400/25 bg-night-950">
+                  {videoOk ? (
+                    <video
+                      controls
+                      playsInline
+                      preload="metadata"
+                      poster={card.media.photo ?? undefined}
+                      className="w-full"
+                      src={card.media.video ?? undefined}
+                      onError={() => setVideoOk(false)}
+                    />
+                  ) : (
+                    <div className="flex items-center gap-3 px-5 py-6 text-sm text-cream/60">
+                      <Icon name="video" className="h-5 w-5 text-gold-300" />
+                      La vidéo n'a pas pu être chargée (connexion lente). La carte reste entièrement lisible.
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </section>
+          )}
+
+          {/* Message de vœux */}
+          <section
+            ref={messageRef}
+            className={`transition-all duration-1000 ${
+              revealed(3) ? "translate-y-0 opacity-100" : "translate-y-8 opacity-0"
+            }`}
+          >
+            <div className="panel relative overflow-hidden p-6 sm:p-9">
+              <span className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-gold-400/10 blur-3xl" />
+              <h2 className="serif text-2xl font-semibold text-gold-200">Le message du cœur</h2>
+              <div className="mt-4 space-y-4">
+                {card.recipient.personalMessage?.trim() ? (
+                  <p className="serif border-l-2 border-gold-400/50 pl-4 text-xl italic leading-relaxed text-gold-100">
+                    {card.recipient.personalMessage.trim()}
+                  </p>
+                ) : null}
+                {paragraphs
+                  .filter((text) => text !== card.recipient.personalMessage?.trim())
+                  .map((text, index) => (
+                    <p
+                      key={index}
+                      className={`text-[1.02rem] leading-[1.85] text-cream/88 ${index === 0 ? "drop-cap" : ""}`}
+                    >
+                      {text}
+                    </p>
+                  ))}
+              </div>
+              <p className="mt-6 text-xs text-cream/40">
+                {paragraphs.join(" ").split(/\s+/).filter(Boolean).length} mots · message personnel de{" "}
+                {card.campaign.senderName || "l'expéditeur"}
+              </p>
+            </div>
+          </section>
+
+          {/* Parole biblique */}
+          {card.verse ? (
+            <section
+              className={`transition-all duration-1000 ${
+                revealed(4) ? "translate-y-0 opacity-100" : "translate-y-8 opacity-0"
+              }`}
+            >
+              <div className="relative overflow-hidden rounded-3xl border border-gold-400/30 bg-gradient-to-b from-night-800/90 to-night-950/95 p-7 text-center shadow-[0_40px_100px_-50px_rgba(238,195,100,0.6)] sm:p-10">
+                <div className="pointer-events-none absolute inset-0 opacity-60">
+                  <StarField stars={26} particles={6} seed={21} intensity={0.8} />
+                </div>
+                <div className="relative">
+                  <Icon name="book" className="mx-auto h-7 w-7 text-gold-300" />
+                  <p className="mt-4 text-[0.66rem] uppercase tracking-[0.34em] text-gold-300/80">
+                    Parole biblique · {themeLabel(card.verse.theme)}
+                  </p>
+                  <blockquote className="serif mt-5 text-2xl font-medium leading-relaxed text-cream sm:text-[2rem]">
+                    « {card.verse.text} »
+                  </blockquote>
+                  <p className="serif mt-6 text-xl font-semibold text-gold-300">{card.verse.reference}</p>
+                  <p className="mt-2 text-[0.7rem] uppercase tracking-[0.18em] text-cream/45">
+                    {card.verse.translation}
+                  </p>
+                </div>
+              </div>
+            </section>
+          ) : null}
+
+          {/* Signature */}
+          <section
+            className={`transition-all duration-1000 ${
+              revealed(5) ? "translate-y-0 opacity-100" : "translate-y-8 opacity-0"
+            }`}
+          >
+            <div className="panel p-7 text-center sm:p-9">
+              <p className="text-[0.66rem] uppercase tracking-[0.32em] text-cream/45">Avec toute mon affection</p>
+              <p className="serif mt-4 text-3xl font-semibold text-gold-200 sm:text-4xl">
+                {card.campaign.senderName || "VINO-ESVI"}
+              </p>
+              {card.campaign.signature ? (
+                <p className="serif mt-2 text-lg italic text-cream/70">{card.campaign.signature}</p>
+              ) : null}
+              <div className="mx-auto mt-6 h-px w-40 bg-gradient-to-r from-transparent via-gold-400/60 to-transparent" />
+              <p className="mt-5 text-sm text-cream/60">
+                Vœux {card.campaign.year} · Ministère Vie Nouvelle Espérance Vivante
+              </p>
+            </div>
+          </section>
+
+          <footer className="pb-4 text-center text-xs text-cream/40">
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onShare}>
+                <Icon name="send" className="h-4 w-4" />
+                Partager ce lien
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onCopy}>
+                <Icon name={copied ? "check" : "copy"} className="h-4 w-4" />
+                {copied ? "Lien copié" : "Copier le lien"}
+              </button>
+            </div>
+            <p className="mt-6">
+              Carte générée par <span className="text-gold-300/80">VINO Vœux</span> — application web progressive du
+              ministère VINO-ESVI.
+              <br />
+              Auteur et concepteur : Guy Landry Toukpo-Berger.
+            </p>
+          </footer>
+        </div>
+      ) : null}
+
+      {/* ---------------- Barre audio flottante ---------------- */}
+      {card.media.audio ? (
+        <div className="fixed inset-x-0 bottom-0 z-30 px-3 pb-3 sm:px-6 sm:pb-5">
+          <div className="mx-auto flex max-w-3xl items-center gap-3 rounded-2xl border border-gold-400/25 bg-night-950/92 px-3 py-2.5 shadow-2xl backdrop-blur-md sm:px-4">
+            <button
+              type="button"
+              onClick={toggleAudio}
+              className="btn btn-gold h-11 w-11 shrink-0 rounded-full !p-0"
+              aria-label={playing ? "Mettre la musique en pause" : "Écouter mon message"}
+            >
+              <Icon name={playing ? "pause" : "play"} className="h-5 w-5" strokeWidth={2} />
+            </button>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium text-cream">
+                {phase === "intro" ? "Écouter mon message" : playing ? "Ambiance musicale en cours" : "Musique en pause"}
+              </p>
+              <p className="truncate text-xs text-cream/50">
+                {audioFailed
+                  ? "Audio indisponible — la carte reste lisible"
+                  : audioReady || playing
+                    ? "Touchez pour mettre en pause, reprendre ou couper le son"
+                    : "Chargement de la musique…"}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={toggleMute}
+              className="btn btn-ghost h-10 w-10 shrink-0 rounded-full !p-0"
+              aria-label={muted ? "Rétablir le son" : "Couper le son"}
+            >
+              <Icon name={muted ? "volumeOff" : "volume"} className="h-5 w-5" />
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={volume}
+              aria-label="Volume"
+              onChange={(event) => {
+                const next = Number(event.target.value);
+                setVolume(next);
+                if (audioRef.current) {
+                  audioRef.current.volume = next;
+                  audioRef.current.muted = next === 0;
+                  setMuted(next === 0);
+                }
+              }}
+              className="hidden h-1 w-24 shrink-0 cursor-pointer accent-gold-400 sm:block"
+            />
+          </div>
+        </div>
+      ) : null}
+    </main>
+  );
+}
+
+
