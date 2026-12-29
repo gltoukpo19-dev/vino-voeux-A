@@ -633,10 +633,8 @@ pg_restore -d "$DATABASE_URL" --clean \\
                 Tableau des variables à configurer dans Vercel
               </h3>
               <p className="text-xs text-cream/55">
-                Emplacement : <strong className="text-cream/80">Vercel → votre projet → Settings → Environment Variables</strong>.
-                Cochez <em>Production</em>, <em>Preview</em> et <em>Development</em> selon la colonne ci-dessous. Ne
-                cochez <strong className="text-cream/80">Sensitive</strong> que pour les valeurs que vous ne souhaitez plus
-                pouvoir relire (<code>DATABASE_URL</code>, <code>AUTH_SECRET</code>, <code>ADMIN_PASSWORD</code>).
+                Emplacement dans Vercel : <strong className="text-cream/80">Votre Projet → onglet « Settings » → sous-menu « Environment Variables »</strong>.
+                Cochez <em>Production</em>, <em>Preview</em> et <em>Development</em> selon le tableau.
               </p>
 
               <div className="scroll-slim overflow-x-auto rounded-xl border border-white/10">
@@ -694,8 +692,85 @@ pg_restore -d "$DATABASE_URL" --clean \\
                 </table>
               </div>
 
-              <p className="pt-2 text-xs text-cream/55">
-                Même configuration en ligne de commande (CLI Vercel) :
+              <h3 className="serif pt-3 text-xl text-gold-200">
+                Comment insérer ces variables dans Vercel pas à pas
+              </h3>
+
+              <div className="space-y-4 text-xs leading-relaxed text-cream/75">
+                <div className="panel-soft p-4">
+                  <p className="font-semibold text-gold-200">
+                    Méthode A — Lors du premier import du projet (Écran « Configure Project »)
+                  </p>
+                  <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-cream/70">
+                    <li>Sur Vercel, cliquez sur <strong className="text-cream">Add New… → Project</strong> et importez votre dépôt Git.</li>
+                    <li>Sur la page de configuration qui s&apos;ouvre avant de déployer, faites défiler vers le bas jusqu&apos;à la section <strong className="text-cream">« Environment Variables »</strong> et dépliez-la en cliquant dessus.</li>
+                    <li>
+                      Vous voyez alors deux champs : <strong className="text-cream">Key</strong> (nom de la variable) et <strong className="text-cream">Value</strong> (valeur).
+                    </li>
+                    <li>Saisissez la première variable (ex. Key = <code>DATABASE_URL</code>, Value = votre lien Neon), puis cliquez sur le bouton <strong className="text-cream">« Add »</strong>.</li>
+                    <li>Répétez l&apos;opération pour chacune des variables ci-dessous.</li>
+                    <li>Une fois toutes les variables ajoutées dans la liste, cliquez sur le bouton bleu <strong className="text-cream">« Deploy »</strong>.</li>
+                  </ol>
+                </div>
+
+                <div className="panel-soft p-4">
+                  <p className="font-semibold text-gold-200">
+                    Méthode B — Sur un projet Vercel déjà créé (Écran « Settings »)
+                  </p>
+                  <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-cream/70">
+                    <li>Ouvrez votre projet sur votre tableau de bord Vercel (<a className="text-gold-300 underline" href="https://vercel.com" target="_blank" rel="noreferrer">vercel.com</a>).</li>
+                    <li>Dans la barre de navigation du projet tout en haut, cliquez sur l&apos;onglet <strong className="text-cream">« Settings »</strong> (à côté de <em>Deployments</em>, <em>Analytics</em>, etc.).</li>
+                    <li>Dans le menu vertical à gauche, cliquez sur <strong className="text-cream">« Environment Variables »</strong>.</li>
+                    <li>
+                      Remplissez les champs de saisie :
+                      <ul className="mt-1 list-disc pl-4 space-y-1">
+                        <li><strong className="text-cream">Key :</strong> tapez le nom exact (ex : <code>DATABASE_URL</code>).</li>
+                        <li><strong className="text-cream">Value :</strong> collez la valeur correspondante.</li>
+                        <li><strong className="text-cream">Environments :</strong> cochez <em>Production</em>, <em>Preview</em> et <em>Development</em>.</li>
+                      </ul>
+                    </li>
+                    <li>Cliquez sur le bouton bleu <strong className="text-cream">« Save »</strong>. La variable apparaît dans la liste en dessous.</li>
+                  </ol>
+                </div>
+
+                <div className="panel-soft border border-gold-400/30 bg-gold-400/8 p-4">
+                  <p className="font-semibold text-gold-200">
+                    ⚡ Astuce gain de temps : le copier-coller en bloc dans Vercel
+                  </p>
+                  <p className="mt-1 text-cream/75">
+                    Vercel gère le collage automatique : vous pouvez copier tout le bloc ci-dessous d&apos;un seul coup,
+                    cliquer dans le champ <strong className="text-cream">« Key »</strong> de Vercel et faire <kbd className="rounded bg-black/40 px-1.5 py-0.5">Ctrl+V</kbd>.
+                    Vercel va automatiquement découper chaque ligne et pré-remplir toutes les variables d&apos;un coup !
+                  </p>
+                  <Code>{`DATABASE_URL=postgresql://neondb_owner:VOTRE_MDP@ep-votre-cluster.eu-central-1.aws.neon.tech/neondb?sslmode=require
+AUTH_SECRET=remplacez_par_une_cle_secrete_de_32_caracteres_ou_plus
+ADMIN_EMAIL=admin@vino-esvi.org
+ADMIN_PASSWORD=VINO-ESVI-2026
+NEXT_PUBLIC_APP_URL=https://votre-projet.vercel.app
+UPLOAD_DIR=/tmp/uploads`}</Code>
+                </div>
+
+                <div className="panel-soft p-4">
+                  <p className="font-semibold text-cream">
+                    Comprendre les 3 dernières lignes du tableau (affichées sur votre capture) :
+                  </p>
+                  <ul className="mt-2 list-disc space-y-2 pl-5 text-cream/70">
+                    <li>
+                      <strong className="text-gold-200">NEXT_PUBLIC_APP_URL :</strong> C&apos;est l&apos;URL publique de votre site en ligne (ex. <code>https://vino-voeux.vercel.app</code> ou votre nom de domaine propre). Elle sert à fabriquer les liens que vos destinataires recevront par WhatsApp (ex : <code>https://vino-voeux.vercel.app/v/7skg2ajzr3</code>).<br />
+                      <span className="text-gold-300">⚠ Règle capitale :</span> le préfixe <code>NEXT_PUBLIC_</code> est figé au moment de la compilation. Si vous ajoutez ou modifiez cette variable sur un projet déjà déployé, vous <strong>DEVEZ impérativement</strong> aller dans l&apos;onglet <em>Deployments</em> de Vercel, cliquer sur les 3 petits points <code>...</code> de votre dernier déploiement, et cliquer sur <strong className="text-cream">« Redeploy »</strong> pour que vos liens WhatsApp prennent la bonne adresse.
+                    </li>
+                    <li>
+                      <strong className="text-gold-200">UPLOAD_DIR :</strong> Saisissez simplement <code>/tmp/uploads</code>. Sur Vercel, le disque est en lecture seule sauf le dossier temporaire <code>/tmp</code>. Cette variable permet à l&apos;application de savoir où déposer temporairement les fichiers importés sans générer d&apos;erreur.
+                    </li>
+                    <li>
+                      <strong className="text-gold-200">NODE_ENV / PORT :</strong> Le tableau indique <span className="badge badge-muted">Non</span> et <span className="badge badge-muted">—</span> car <strong>VOUS NE DEVEZ PAS les ajouter</strong> dans Vercel ! Vercel définit automatiquement <code>NODE_ENV=production</code> et gère lui-même son propre port réseau. C&apos;est juste un rappel pour vous éviter de les saisir inutilement.
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+              <p className="pt-3 text-xs text-cream/55">
+                Pour les utilisateurs de la ligne de commande (CLI Vercel) :
               </p>
               <Code>{`npm i -g vercel
 vercel link                      # associe le dossier au projet Vercel

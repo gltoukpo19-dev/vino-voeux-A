@@ -217,6 +217,28 @@ Emplacement : **Vercel → projet → Settings → Environment Variables**.
 
 Variables sensibles à marquer **Sensitive** : `DATABASE_URL`, `AUTH_SECRET`, `ADMIN_PASSWORD`.
 
+### Comment insérer ces variables dans Vercel (pas à pas)
+
+#### Cas 1 : Lors du premier import du projet
+1. Dans Vercel, cliquez sur **Add New… → Project**, puis importez votre dépôt Git.
+2. Sur la page de configuration **Configure Project**, déroulez la section **« Environment Variables »**.
+3. Saisissez chaque paire **Key** et **Value** puis cliquez sur **Add**.
+   - *Astuce Vercel* : vous pouvez copier tout un bloc `CLE=VALEUR` et le coller directement dans le premier champ Key, Vercel sépare toutes les lignes automatiquement !
+4. Cliquez sur **Deploy**.
+
+#### Cas 2 : Sur un projet déjà déployé
+1. Ouvrez votre projet sur **vercel.com**.
+2. Cliquez sur l'onglet **Settings** tout en haut.
+3. Dans la colonne de gauche, cliquez sur **Environment Variables**.
+4. Remplissez **Key** (ex. `DATABASE_URL`) et **Value** (votre lien Neon).
+5. Laissez cochées les cases **Production**, **Preview** et **Development**.
+6. Cliquez sur **Save**.
+
+#### Comprendre les lignes du tableau :
+- **`NEXT_PUBLIC_APP_URL`** : L'URL publique de votre site (ex. `https://vino-voeux.vercel.app` ou votre domaine propre). Sert à fabriquer les liens WhatsApp. **Important** : comme c'est une variable `NEXT_PUBLIC_*`, elle est compilée dans le code. Après l'avoir ajoutée ou modifiée, allez dans **Deployments → ... → Redeploy** !
+- **`UPLOAD_DIR`** : Mettez `/tmp/uploads`. Le disque Vercel étant en lecture seule, `/tmp` est le seul dossier inscriptible pour les médias temporaires.
+- **`NODE_ENV / PORT`** : Indiqué avec un tiret `—` et `Non / Non` car **vous ne devez PAS les ajouter dans Vercel** (Vercel les gère lui-même).
+
 ### Procédure Vercel en 10 étapes
 
 ```bash

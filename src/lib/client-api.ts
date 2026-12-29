@@ -7,10 +7,11 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const isForm = isFormData(init.body);
   const response = await fetch(path, {
     ...init,
     headers: {
-      ...(init.body instanceof FormData ? {} : { "content-type": "application/json" }),
+      ...(isForm ? {} : { "content-type": "application/json" }),
       ...(init.headers ?? {}),
     },
   });
@@ -29,12 +30,30 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
+function isFormData(value: unknown): value is FormData {
+  return typeof FormData !== "undefined" && value instanceof FormData;
+}
+
+function serializeBody(body: unknown): BodyInit | undefined {
+  if (body === undefined || body === null) return undefined;
+  if (
+    typeof body === "string" ||
+    isFormData(body) ||
+    (typeof Blob !== "undefined" && body instanceof Blob) ||
+    (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) ||
+    (typeof ArrayBuffer !== "undefined" && body instanceof ArrayBuffer)
+  ) {
+    return body as BodyInit;
+  }
+  return JSON.stringify(body);
+}
+
 export const api = {
   get: <T,>(path: string) => request<T>(path, { method: "GET" }),
   post: <T,>(path: string, body?: unknown) =>
-    request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) }),
+    request<T>(path, { method: "POST", body: serializeBody(body) }),
   patch: <T,>(path: string, body?: unknown) =>
-    request<T>(path, { method: "PATCH", body: body === undefined ? undefined : JSON.stringify(body) }),
+    request<T>(path, { method: "PATCH", body: serializeBody(body) }),
   del: <T,>(path: string) => request<T>(path, { method: "DELETE" }),
   form: <T,>(path: string, form: FormData) => request<T>(path, { method: "POST", body: form }),
 };

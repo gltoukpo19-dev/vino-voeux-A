@@ -313,7 +313,17 @@ function mapColumns(headerRow: string[]): Record<string, number> {
 /* ------------------------------------------------------------------ */
 
 async function handleUpload(request: Request, allowed: MediaKind[]) {
-  const form = await request.formData();
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch (error) {
+    return fail(
+      "Format de formulaire invalide : le fichier doit être envoyé via multipart/form-data (" +
+        (error instanceof Error ? error.message : "erreur") +
+        ").",
+      400,
+    );
+  }
   const file = form.get("file");
   if (!(file instanceof File)) return fail("Aucun fichier reçu (champ « file »).");
   const requestedKind = str(form.get("kind")) as MediaKind;
@@ -714,7 +724,17 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
     }
 
     if (path === "recipients/import" && method === "POST") {
-      const form = await request.formData();
+      let form: FormData;
+      try {
+        form = await request.formData();
+      } catch (error) {
+        return fail(
+          "Format de formulaire invalide : le fichier doit être envoyé via multipart/form-data (" +
+            (error instanceof Error ? error.message : "erreur") +
+            ").",
+          400,
+        );
+      }
       const file = form.get("file");
       const campaignId = str(form.get("campaignId"));
       if (!(file instanceof File)) return fail("Aucun fichier reçu.");
@@ -1007,10 +1027,15 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
     if (path === "settings/logo" && method === "POST") {
       const response = await handleUpload(request, ["logo", "image"]);
       if (response.status >= 400) return response;
-      const payload = (await response.clone().json()) as { asset: { id: string } };
+      const payload = (await response.clone().json()) as {
+        asset: { id: string; url?: string; storageKey?: string };
+      };
+      const logoUrl =
+        payload.asset.url ||
+        (payload.asset.storageKey ? `/api/files/${payload.asset.storageKey}` : `/api/files/${payload.asset.id}`);
       const settings = await saveSettings({
         logoAssetId: payload.asset.id,
-        logoUrl: `/api/files/${payload.asset.id}`,
+        logoUrl,
       });
       return json({ settings, asset: payload.asset });
     }
