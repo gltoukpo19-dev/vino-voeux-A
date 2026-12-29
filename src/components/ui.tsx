@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 /* ------------------------------------------------------------------ */
@@ -392,9 +392,12 @@ export function useToast() {
     const timer = setTimeout(() => setToast(null), 3800);
     return () => clearTimeout(timer);
   }, [toast]);
+  const notify = useCallback((message: string, tone: "ok" | "error" = "ok") => {
+    setToast({ message, tone });
+  }, []);
   return {
     toast,
-    notify: (message: string, tone: "ok" | "error" = "ok") => setToast({ message, tone }),
+    notify,
     element: <Toast message={toast?.message ?? null} tone={toast?.tone ?? "ok"} />,
   };
 }

@@ -35,33 +35,72 @@ type Rule = {
 export const MEDIA_RULES: Record<MediaKind, Rule> = {
   image: {
     extensions: ["jpg", "jpeg", "png", "webp", "gif", "avif"],
-    maxBytes: 12 * 1024 * 1024,
-    mimes: ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"],
+    maxBytes: 15 * 1024 * 1024,
+    mimes: [
+      "image/jpeg",
+      "image/pjpeg",
+      "image/png",
+      "image/x-png",
+      "image/webp",
+      "image/gif",
+      "image/avif",
+      "application/octet-stream",
+      "",
+    ],
   },
   video: {
-    extensions: ["mp4", "m4v", "webm", "mov", "ogv"],
-    maxBytes: 200 * 1024 * 1024,
-    mimes: ["video/mp4", "video/webm", "video/quicktime", "video/ogg"],
+    extensions: ["mp4", "m4v", "webm", "mov", "ogv", "mkv", "avi"],
+    maxBytes: 250 * 1024 * 1024,
+    mimes: [
+      "video/mp4",
+      "video/x-m4v",
+      "video/webm",
+      "video/quicktime",
+      "video/ogg",
+      "video/x-matroska",
+      "video/avi",
+      "video/x-msvideo",
+      "application/octet-stream",
+      "",
+    ],
   },
   audio: {
-    extensions: ["mp3", "m4a", "wav", "ogg", "oga", "aac", "webm"],
-    maxBytes: 30 * 1024 * 1024,
+    extensions: ["mp3", "m4a", "wav", "ogg", "oga", "aac", "webm", "flac"],
+    maxBytes: 50 * 1024 * 1024,
     mimes: [
       "audio/mpeg",
+      "audio/mp3",
+      "audio/mpeg3",
+      "audio/x-mpeg-3",
       "audio/mp4",
       "audio/x-m4a",
       "audio/wav",
       "audio/x-wav",
+      "audio/wave",
       "audio/ogg",
       "audio/aac",
+      "audio/x-aac",
       "audio/webm",
+      "audio/flac",
       "video/webm",
+      "video/mp4",
+      "application/octet-stream",
+      "",
     ],
   },
   logo: {
-    extensions: ["png", "jpg", "jpeg", "webp"],
-    maxBytes: 6 * 1024 * 1024,
-    mimes: ["image/png", "image/jpeg", "image/webp"],
+    extensions: ["png", "jpg", "jpeg", "webp", "svg"],
+    maxBytes: 8 * 1024 * 1024,
+    mimes: [
+      "image/png",
+      "image/x-png",
+      "image/jpeg",
+      "image/pjpeg",
+      "image/webp",
+      "image/svg+xml",
+      "application/octet-stream",
+      "",
+    ],
   },
 };
 
@@ -115,11 +154,19 @@ export function controlFile(
   } else {
     report.push(`Extension vérifiée : .${ext}`);
   }
-  if (rule.mimes.includes(declaredMime)) {
-    report.push(`Type MIME accepté : ${declaredMime}`);
+  const mimeClean = (declaredMime || "").toLowerCase();
+  const mimeAccepted =
+    !mimeClean ||
+    mimeClean === "application/octet-stream" ||
+    rule.mimes.includes(mimeClean) ||
+    rule.mimes.some((m) => m && mimeClean.startsWith(m.split("/")[0]));
+
+  if (mimeAccepted) {
+    report.push(`Type MIME validé : ${declaredMime || "auto-détecté par extension"}`);
   } else {
     report.push(`Type MIME « ${declaredMime} » non autorisé pour un fichier ${kind}.`);
   }
+
   if (buffer.length === 0) {
     report.push("Fichier vide (0 octet).");
   } else if (buffer.length > rule.maxBytes) {
@@ -141,8 +188,17 @@ export function controlFile(
     audio: ["mp3", "mp3/mpeg-audio", "wav", "ogg", "mp4", "webm/mkv"],
     logo: ["png", "jpeg", "webp"],
   };
-  if (signatures.some((s) => expectFamily[kind].some((f) => s.startsWith(f)))) {
+
+  const hasMatchingSignature = signatures.some((s) =>
+    expectFamily[kind].some((f) => s.startsWith(f)),
+  );
+
+  if (hasMatchingSignature) {
     report.push(`Contenu binaire conforme : ${signatures.join(", ")}`);
+  } else if (rule.extensions.includes(ext)) {
+    // Si la signature magique est absente (ex. MP3 sans tag ID3, SVG, conteneur audio spécial),
+    // mais que l'extension est autorisée, on accepte le fichier sans bloquer.
+    report.push(`Format validé par extension .${ext}`);
   } else {
     report.push(
       `Contenu binaire non reconnu comme ${kind} (signature : ${signatures.join(", ") || "aucune"}).`,
