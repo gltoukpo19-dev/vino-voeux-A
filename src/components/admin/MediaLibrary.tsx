@@ -16,7 +16,15 @@ const KINDS = [
 
 const KIND_DETAILS: Record<
   "image" | "video" | "audio" | "logo",
-  { label: string; extensions: string; maxSize: string; accept: string; icon: "image" | "video" | "music" | "star" }
+  {
+    label: string;
+    extensions: string;
+    maxSize: string;
+    accept: string;
+    icon: "image" | "video" | "music" | "star";
+    placeholderUrl: string;
+    urlTip: string;
+  }
 > = {
   image: {
     label: "Photo",
@@ -24,6 +32,8 @@ const KIND_DETAILS: Record<
     maxSize: "15 Mo",
     accept: "image/jpeg,image/png,image/webp,image/gif,image/avif,image/*",
     icon: "image",
+    placeholderUrl: "https://.../photo.jpg ou /images/photo.jpg",
+    urlTip: "Lien direct vers une image JPG, PNG ou WebP.",
   },
   video: {
     label: "Vidéo",
@@ -31,6 +41,8 @@ const KIND_DETAILS: Record<
     maxSize: "250 Mo",
     accept: "video/mp4,video/webm,video/quicktime,video/x-matroska,video/*",
     icon: "video",
+    placeholderUrl: "https://.../video.mp4 ou /videos/video.mp4",
+    urlTip: "Lien direct vers une vidéo MP4 ou WebM (S3, Cloudinary, Dropbox avec raw=1).",
   },
   audio: {
     label: "Audio / Musique",
@@ -38,6 +50,9 @@ const KIND_DETAILS: Record<
     maxSize: "50 Mo",
     accept: "audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/ogg,audio/aac,audio/*",
     icon: "music",
+    placeholderUrl: "https://.../L_amour_ne_passera.mp3 ou /audio/L_amour_ne_passera.mp3",
+    urlTip:
+      "Lien direct vers votre chanson MP3/WAV. Idéal pour contourner l'erreur 413 de Vercel/Nginx !",
   },
   logo: {
     label: "Logo du ministère",
@@ -45,10 +60,13 @@ const KIND_DETAILS: Record<
     maxSize: "8 Mo",
     accept: "image/png,image/jpeg,image/webp,image/svg+xml,image/*",
     icon: "star",
+    placeholderUrl: "https://.../logo.png ou /branding/vino-esvi-logo.png",
+    urlTip: "Lien vers l'image PNG transparente ou SVG du logo.",
   },
 };
 
 function humanSize(bytes: number): string {
+  if (bytes <= 0) return "Lien externe";
   if (bytes < 1024) return `${bytes} o`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} Ko`;
   return `${(bytes / 1024 / 1024).toFixed(1)} Mo`;
@@ -61,13 +79,29 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Import manuel
-  const [uploadKind, setUploadKind] = useState<"image" | "video" | "audio" | "logo">("image");
+  // Choix du mode d'import : Fichier local OU Saisie manuelle par URL
+  const [importMode, setImportMode] = useState<"file" | "url">("file");
+  const [uploadKind, setUploadKind] = useState<"image" | "video" | "audio" | "logo">("audio");
+
+  // Mode Fichier local
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [customTitle, setCustomTitle] = useState("");
+  const [fileTitle, setFileTitle] = useState("");
   const [uploading, setUploading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [report, setReport] = useState<{ title: string; lines: string[]; ok: boolean } | null>(null);
+
+  // Mode URL manuelle
+  const [manualUrl, setManualUrl] = useState("");
+  const [manualTitle, setManualTitle] = useState("");
+  const [savingManual, setSavingManual] = useState(false);
+
+  // Modals
+  const [report, setReport] = useState<{
+    title: string;
+    lines: string[];
+    ok: boolean;
+    is413?: boolean;
+    suggestedTitle?: string;
+  } | null>(null);
   const [preview, setPreview] = useState<ClientAsset | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -90,7 +124,6 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
     }
   }, [kind, notify]);
 
-  // Si aucun asset initial n'a été fourni, on charge depuis l'API au montage
   useEffect(() => {
     if (initialAssets.length === 0) {
       void load();
@@ -98,10 +131,13 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleManualSubmit = async (e?: React.FormEvent) => {
+  /* ------------------------------------------------------------------ */
+  /*  Soumission Fichier Local                                          */
+  /* ------------------------------------------------------------------ */
+  const handleFileSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!selectedFile) {
-      notify("Veuillez d'abord choisir un fichier", "error");
+      notify("Veuillez d'abord choisir un fichier sur votre appareil", "error");
       return;
     }
 
@@ -109,7 +145,8 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
     const form = new FormData();
     form.set("file", selectedFile);
     form.set("kind", uploadKind);
-    form.set("title", customTitle.trim() || selectedFile.name.replace(/\.[^.]+$/, ""));
+    const title = fileTitle.trim() || selectedFile.name.replace(/\.[^.]+$/, "");
+    form.set("title", title);
 
     try {
       const result = await api.post<{ asset: ClientAsset; report: string[] }>("/api/media", form);
@@ -117,45 +154,71 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
       setReport({ title: result.asset.title, lines: result.report, ok: true });
       notify(`« ${result.asset.title} » importé et validé avec succès`);
       setSelectedFile(null);
-      setCustomTitle("");
+      setFileTitle("");
       if (fileInputRef.current) fileInputRef.current.value = "";
     } catch (err) {
       const message = err instanceof Error ? err.message : "Fichier rejeté par le contrôle";
-      setReport({ title: selectedFile.name, lines: [message], ok: false });
-      notify(message, "error");
+      const is413 =
+        message.includes("413") ||
+        message.toLowerCase().includes("too large") ||
+        message.toLowerCase().includes("volumineux");
+
+      setReport({
+        title: selectedFile.name,
+        lines: [message],
+        ok: false,
+        is413,
+        suggestedTitle: title,
+      });
+      notify(is413 ? "Erreur 413 : fichier trop lourd pour l'envoi direct" : message, "error");
     } finally {
       setUploading(false);
     }
   };
 
-  const handleBatchUpload = async (files: FileList | null) => {
-    if (!files?.length) return;
-    setUploading(true);
-    let successCount = 0;
-
-    for (const file of Array.from(files)) {
-      const form = new FormData();
-      form.set("file", file);
-      form.set("kind", uploadKind);
-      form.set("title", file.name.replace(/\.[^.]+$/, ""));
-
-      try {
-        const result = await api.post<{ asset: ClientAsset; report: string[] }>("/api/media", form);
-        setAssets((prev) => [result.asset, ...prev.filter((a) => a.id !== result.asset.id)]);
-        successCount += 1;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "Fichier rejeté";
-        notify(`${file.name} : ${message}`, "error");
-      }
+  /* ------------------------------------------------------------------ */
+  /*  Soumission URL / Lien Manuel (sans limite de taille !)            */
+  /* ------------------------------------------------------------------ */
+  const handleManualUrlSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const url = manualUrl.trim();
+    if (!url) {
+      notify("Veuillez renseigner un lien URL ou un chemin de fichier", "error");
+      return;
+    }
+    if (!/^https?:\/\//i.test(url) && !url.startsWith("/")) {
+      notify("L'adresse doit commencer par http://, https:// ou / (chemin local)", "error");
+      return;
     }
 
-    if (successCount > 0) {
-      notify(`${successCount} fichier(s) importé(s) avec succès`);
+    setSavingManual(true);
+    const fallbackTitle =
+      manualTitle.trim() ||
+      url.split("/").pop()?.split("?")[0]?.replace(/\.[^.]+$/, "") ||
+      "Média manuel";
+
+    try {
+      const result = await api.post<{ asset: ClientAsset; report: string[] }>("/api/media", {
+        kind: uploadKind,
+        title: fallbackTitle,
+        url,
+      });
+      setAssets((prev) => [result.asset, ...prev.filter((a) => a.id !== result.asset.id)]);
+      setReport({ title: result.asset.title, lines: result.report, ok: true });
+      notify(`Média « ${result.asset.title} » enregistré avec succès dans la bibliothèque`);
+      setManualUrl("");
+      setManualTitle("");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Impossible d'ajouter ce lien";
+      notify(message, "error");
+    } finally {
+      setSavingManual(false);
     }
-    setUploading(false);
-    if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
+  /* ------------------------------------------------------------------ */
+  /*  Actions sur les cartes médias                                     */
+  /* ------------------------------------------------------------------ */
   const remove = async (asset: ClientAsset) => {
     if (!window.confirm(`Supprimer « ${asset.title} » de la bibliothèque ?`)) return;
     try {
@@ -182,7 +245,7 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
       ? url
       : `${typeof window !== "undefined" ? window.location.origin : ""}${url}`;
     const ok = await copyText(fullUrl);
-    notify(ok ? "Lien du fichier copié" : "Impossible de copier", ok ? "ok" : "error");
+    notify(ok ? "Lien du fichier copié dans le presse-papier" : "Impossible de copier", ok ? "ok" : "error");
   };
 
   // Compteurs par type
@@ -204,13 +267,14 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
       return (
         asset.title.toLowerCase().includes(q) ||
         asset.originalName.toLowerCase().includes(q) ||
+        asset.storageKey.toLowerCase().includes(q) ||
         asset.mimeType.toLowerCase().includes(q)
       );
     });
   }, [assets, kind, search]);
 
   const totalBytes = useMemo(
-    () => assets.reduce((total, asset) => total + asset.bytes, 0),
+    () => assets.reduce((total, asset) => total + (asset.bytes || 0), 0),
     [assets],
   );
 
@@ -223,7 +287,7 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
       {/* Titre et en-tête */}
       <SectionTitle
         title="Bibliothèque multimédia"
-        subtitle="Importez vos photos, vidéos, musiques d'ambiance et logos. Chaque fichier est contrôlé et sécurisé avant enregistrement."
+        subtitle="Photos, vidéos, musiques d'ambiance et logos. Importez par téléversement de fichier ou par lien URL direct sans limite de taille."
         icon="media"
         action={
           <div className="flex flex-wrap items-center gap-2">
@@ -245,164 +309,295 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
       />
 
       {/* ============================================================ */}
-      {/*  ZONE D'IMPORTATION MANUELLE (Très visible, claire et intuitive) */}
+      {/*  ZONE D'IMPORTATION : DEUX MODES CLAIRS (Fichier OU URL)     */}
       {/* ============================================================ */}
-      <div className="panel mb-8 overflow-hidden border-2 border-gold-400/30 bg-gradient-to-b from-night-850 to-night-950 p-6 shadow-xl">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-gold-400/15 pb-4">
+      <div className="panel mb-8 overflow-hidden border-2 border-gold-400/30 bg-gradient-to-b from-night-850 to-night-950 p-6 shadow-2xl">
+        {/* En-tête de la zone d'import */}
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-4 border-b border-gold-400/15 pb-4">
           <div className="flex items-center gap-3">
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-gold-400/20 text-gold-300">
               <Icon name="upload" className="h-5 w-5" />
             </span>
             <div>
-              <h2 className="serif text-xl font-semibold text-cream">Importer un média manuellement</h2>
+              <h2 className="serif text-xl font-semibold text-cream">Ajouter un média à la bibliothèque</h2>
               <p className="text-xs text-cream/60">
-                Sélectionnez le type de média, choisissez votre fichier sur votre ordinateur, puis validez.
+                Choisissez votre méthode : téléversement direct de fichier ou lien URL manuel (recommandé pour les MP3/vidéos).
               </p>
             </div>
           </div>
 
-          {/* Onglets de sélection du type à importer */}
-          <div className="flex flex-wrap gap-1 rounded-xl bg-black/40 p-1">
-            {(["image", "video", "audio", "logo"] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => {
-                  setUploadKind(k);
-                  setSelectedFile(null);
-                }}
-                className={cn(
-                  "btn btn-sm text-xs font-semibold transition-all",
-                  uploadKind === k
-                    ? "btn-gold shadow-md"
-                    : "text-cream/70 hover:bg-white/10 hover:text-cream",
-                )}
-              >
-                <Icon name={KIND_DETAILS[k].icon} className="h-3.5 w-3.5" />
-                <span>{KIND_DETAILS[k].label}</span>
-              </button>
-            ))}
+          {/* Bascule Mode Fichier / Mode URL */}
+          <div className="flex rounded-xl bg-black/50 p-1 border border-white/10">
+            <button
+              type="button"
+              onClick={() => setImportMode("file")}
+              className={cn(
+                "btn btn-sm text-xs font-semibold transition-all",
+                importMode === "file"
+                  ? "btn-gold shadow-md"
+                  : "text-cream/70 hover:bg-white/10 hover:text-cream",
+              )}
+            >
+              <Icon name="upload" className="h-3.5 w-3.5" />
+              <span>Téléverser un fichier</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportMode("url")}
+              className={cn(
+                "btn btn-sm text-xs font-semibold transition-all",
+                importMode === "url"
+                  ? "btn-gold shadow-md"
+                  : "text-cream/70 hover:bg-white/10 hover:text-cream",
+              )}
+              title="Sans limite de taille : idéal pour les chansons MP3 et vidéos (contourne l'erreur 413)"
+            >
+              <Icon name="link" className="h-3.5 w-3.5" />
+              <span>Ajouter par Lien / URL (sans limite 413)</span>
+            </button>
           </div>
         </div>
 
-        {/* Zone interactive de Drop / Sélection */}
-        <form onSubmit={handleManualSubmit} className="space-y-4">
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDragging(false);
-              const files = e.dataTransfer.files;
-              if (files && files.length > 0) {
-                if (files.length === 1) {
-                  setSelectedFile(files[0]);
-                  setCustomTitle(files[0].name.replace(/\.[^.]+$/, ""));
-                } else {
-                  void handleBatchUpload(files);
-                }
-              }
-            }}
-            onClick={() => fileInputRef.current?.click()}
-            className={cn(
-              "group relative flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition-all",
-              isDragging
-                ? "border-gold-300 bg-gold-400/20 scale-[1.01]"
-                : selectedFile
-                  ? "border-emerald-400/50 bg-emerald-950/20"
-                  : "border-gold-400/35 bg-white/[0.02] hover:border-gold-400 hover:bg-gold-400/[0.05]",
-            )}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept={currentDetail.accept}
-              className="hidden"
-              onChange={(e) => {
-                const files = e.target.files;
+        {/* Choix du type de média (Photo, Vidéo, Audio, Logo) */}
+        <div className="mb-5 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium uppercase tracking-wider text-gold-300/80 mr-2">
+            Type de média :
+          </span>
+          {(["image", "video", "audio", "logo"] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => {
+                setUploadKind(k);
+                setSelectedFile(null);
+              }}
+              className={cn(
+                "btn btn-sm text-xs font-semibold transition-all",
+                uploadKind === k
+                  ? "btn-outline-gold border-gold-400 bg-gold-400/20 text-gold-200"
+                  : "btn-ghost text-cream/70",
+              )}
+            >
+              <Icon name={KIND_DETAILS[k].icon} className="h-3.5 w-3.5" />
+              <span>{KIND_DETAILS[k].label}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* ------------------------------------------------------------ */}
+        {/*  MODE 1 : TÉLÉVERSEMENT DE FICHIER LOCAL                     */}
+        {/* ------------------------------------------------------------ */}
+        {importMode === "file" ? (
+          <form onSubmit={handleFileSubmit} className="space-y-4">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                const files = e.dataTransfer.files;
                 if (files && files.length > 0) {
-                  if (files.length === 1) {
-                    setSelectedFile(files[0]);
-                    setCustomTitle(files[0].name.replace(/\.[^.]+$/, ""));
-                  } else {
-                    void handleBatchUpload(files);
-                  }
+                  setSelectedFile(files[0]);
+                  setFileTitle(files[0].name.replace(/\.[^.]+$/, ""));
                 }
               }}
-            />
+              onClick={() => fileInputRef.current?.click()}
+              className={cn(
+                "group relative flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition-all",
+                isDragging
+                  ? "border-gold-300 bg-gold-400/20 scale-[1.01]"
+                  : selectedFile
+                    ? "border-emerald-400/50 bg-emerald-950/25"
+                    : "border-gold-400/35 bg-white/[0.02] hover:border-gold-400 hover:bg-gold-400/[0.05]",
+              )}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept={currentDetail.accept}
+                className="hidden"
+                onChange={(e) => {
+                  const files = e.target.files;
+                  if (files && files.length > 0) {
+                    setSelectedFile(files[0]);
+                    setFileTitle(files[0].name.replace(/\.[^.]+$/, ""));
+                  }
+                }}
+              />
 
-            <span className="grid h-16 w-16 place-items-center rounded-full border border-gold-400/40 bg-gold-400/15 text-gold-300 group-hover:scale-110 transition-transform">
-              <Icon name={currentDetail.icon} className="h-8 w-8" />
-            </span>
+              <span className="grid h-14 w-14 place-items-center rounded-full border border-gold-400/40 bg-gold-400/15 text-gold-300 group-hover:scale-110 transition-transform">
+                <Icon name={currentDetail.icon} className="h-7 w-7" />
+              </span>
 
+              {selectedFile ? (
+                <div className="mt-3">
+                  <span className="badge badge-green mb-1.5 text-xs">Fichier sélectionné</span>
+                  <p className="serif text-xl font-semibold text-cream">{selectedFile.name}</p>
+                  <p className="mt-1 text-xs text-cream/60">
+                    Taille : <strong className="text-gold-200">{humanSize(selectedFile.size)}</strong>
+                    {selectedFile.size > 4.5 * 1024 * 1024 ? (
+                      <span className="ml-2 text-rose-300 font-medium">
+                        (Attention : si vous êtes sur Vercel, les fichiers &gt; 4,5 Mo échouent en Erreur 413. Utilisez le mode « Ajouter par Lien / URL » ci-dessus)
+                      </span>
+                    ) : null}
+                  </p>
+                  <p className="mt-2 text-[0.7rem] text-gold-300/80 underline">
+                    Cliquez ici pour changer de fichier
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-3 space-y-1">
+                  <p className="serif text-lg font-semibold text-cream">
+                    Cliquez ici pour choisir un fichier <span className="gold-text">{currentDetail.label}</span>
+                  </p>
+                  <p className="text-xs text-cream/60">ou glissez-déposez le fichier ici depuis votre ordinateur</p>
+                  <div className="pt-2 flex flex-wrap justify-center gap-2 text-[0.7rem] text-cream/45">
+                    <span className="badge badge-muted">Formats : {currentDetail.extensions}</span>
+                    <span className="badge badge-gold">Max direct : {currentDetail.maxSize}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Saisie titre + validation */}
             {selectedFile ? (
-              <div className="mt-4">
-                <span className="badge badge-green mb-2">Fichier sélectionné</span>
-                <p className="serif text-xl font-semibold text-cream">{selectedFile.name}</p>
-                <p className="mt-1 text-xs text-cream/60">
-                  Taille : <strong className="text-gold-200">{humanSize(selectedFile.size)}</strong> · Type :{" "}
-                  {selectedFile.type || "non spécifié"}
-                </p>
-                <p className="mt-2 text-[0.7rem] text-gold-300/80 underline">
-                  Cliquez ici pour choisir un autre fichier
-                </p>
-              </div>
-            ) : (
-              <div className="mt-4 space-y-1.5">
-                <p className="serif text-xl font-semibold text-cream">
-                  Cliquez ici pour sélectionner un fichier <span className="gold-text">{currentDetail.label}</span>
-                </p>
-                <p className="text-xs text-cream/60">ou glissez-déposez le fichier directement dans cette zone</p>
-                <div className="pt-2 flex flex-wrap justify-center gap-2 text-[0.72rem] text-cream/45">
-                  <span className="badge badge-muted">Formats : {currentDetail.extensions}</span>
-                  <span className="badge badge-gold">Taille max : {currentDetail.maxSize}</span>
+              <div className="anim-rise panel-soft flex flex-wrap items-end gap-3 p-4">
+                <div className="min-w-[260px] flex-1">
+                  <Field label="Titre de ce média">
+                    <input
+                      className="input"
+                      value={fileTitle}
+                      onChange={(e) => setFileTitle(e.target.value)}
+                      placeholder={selectedFile.name.replace(/\.[^.]+$/, "")}
+                    />
+                  </Field>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedFile(null);
+                      setFileTitle("");
+                      if (fileInputRef.current) fileInputRef.current.value = "";
+                    }}
+                    disabled={uploading}
+                  >
+                    Annuler
+                  </button>
+                  <button type="submit" className="btn btn-gold" disabled={uploading}>
+                    {uploading ? <Spinner className="h-4 w-4" /> : <Icon name="check" className="h-4 w-4" />}
+                    {uploading ? "Contrôle & téléversement..." : "Valider et enregistrer"}
+                  </button>
                 </div>
               </div>
-            )}
-          </div>
+            ) : null}
+          </form>
+        ) : null}
 
-          {/* Saisie du titre et bouton d'action */}
-          {selectedFile ? (
-            <div className="anim-rise panel-soft flex flex-wrap items-end gap-3 p-4">
-              <div className="min-w-[260px] flex-1">
-                <Field
-                  label="Titre personnalisé pour ce média (facultatif)"
-                  hint="Par défaut, le nom du fichier sera utilisé comme titre."
-                >
-                  <input
-                    className="input"
-                    value={customTitle}
-                    onChange={(e) => setCustomTitle(e.target.value)}
-                    placeholder={selectedFile.name.replace(/\.[^.]+$/, "")}
-                  />
-                </Field>
+        {/* ------------------------------------------------------------ */}
+        {/*  MODE 2 : AJOUT PAR LIEN / URL MANUELLE (contourne 413)      */}
+        {/* ------------------------------------------------------------ */}
+        {importMode === "url" ? (
+          <form onSubmit={handleManualUrlSubmit} className="space-y-4">
+            <div className="rounded-2xl border border-gold-400/35 bg-gold-400/[0.04] p-5">
+              <div className="mb-4 flex items-start gap-3">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gold-400/20 text-gold-300">
+                  <Icon name="link" className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="serif text-lg font-semibold text-cream">
+                    Ajouter un fichier <span className="gold-text">{currentDetail.label}</span> par son lien URL direct
+                  </p>
+                  <p className="text-xs leading-relaxed text-cream/70">
+                    Ce mode ne passe pas par les serveurs de Vercel pour le fichier binaire : il n&apos;a donc{" "}
+                    <strong className="text-gold-200">aucune limite de taille</strong> et ne rencontre jamais l&apos;Erreur 413 !
+                  </p>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <Field
+                    label={`Adresse web ou chemin du fichier (${currentDetail.label}) *`}
+                    hint={currentDetail.urlTip}
+                  >
+                    <div className="relative">
+                      <Icon
+                        name="link"
+                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-cream/40"
+                      />
+                      <input
+                        className="input pl-9 font-mono text-xs"
+                        value={manualUrl}
+                        onChange={(e) => setManualUrl(e.target.value)}
+                        placeholder={currentDetail.placeholderUrl}
+                        required
+                      />
+                    </div>
+                  </Field>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <Field
+                    label="Titre pour ce média (ex: L'amour ne passera au2) *"
+                    hint="Ce nom sera affiché dans vos campagnes de vœux pour sélectionner cette musique ou vidéo."
+                  >
+                    <input
+                      className="input"
+                      value={manualTitle}
+                      onChange={(e) => setManualTitle(e.target.value)}
+                      placeholder="L'amour ne passera au2"
+                      required
+                    />
+                  </Field>
+                </div>
+              </div>
+
+              {/* Guide pratique des solutions d'hébergement */}
+              <div className="mt-4 rounded-xl border border-white/10 bg-black/30 p-3.5 text-xs leading-relaxed text-cream/70">
+                <p className="font-semibold text-gold-200 mb-1.5 flex items-center gap-1.5">
+                  <Icon name="info" className="h-3.5 w-3.5" />
+                  Où héberger vos fichiers MP3 / vidéos gratuitement pour obtenir un lien direct ?
+                </p>
+                <ul className="list-disc pl-4 space-y-1 text-[0.72rem]">
+                  <li>
+                    <strong className="text-cream">Option A (Dropbox) :</strong> Téléversez votre fichier MP3 sur Dropbox, copiez son lien de partage et collez-le ici. L&apos;application remplace automatiquement <code>dl=0</code> par <code>raw=1</code> pour que le lecteur joue le chant directement !
+                  </li>
+                  <li>
+                    <strong className="text-cream">Option B (Dossier public du projet) :</strong> Déposez votre chanson dans le dossier <code>public/audio/</code> de votre projet (par exemple <code>public/audio/L_amour_ne_passera.mp3</code>) et saisissez simplement ici : <code>/audio/L_amour_ne_passera.mp3</code>.
+                  </li>
+                  <li>
+                    <strong className="text-cream">Option C (Hébergement objet) :</strong> Cloudinary, Supabase Storage, Amazon S3, Backblaze B2 ou Google Drive direct link.
+                  </li>
+                </ul>
+              </div>
+
+              <div className="mt-4 flex flex-wrap justify-end gap-2">
                 <button
                   type="button"
-                  className="btn btn-ghost"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedFile(null);
-                    setCustomTitle("");
-                    if (fileInputRef.current) fileInputRef.current.value = "";
+                  className="btn btn-ghost text-xs"
+                  onClick={() => {
+                    setManualUrl("");
+                    setManualTitle("");
                   }}
-                  disabled={uploading}
+                  disabled={savingManual}
                 >
-                  Annuler
+                  Effacer
                 </button>
-                <button type="submit" className="btn btn-gold" disabled={uploading}>
-                  {uploading ? <Spinner className="h-4 w-4" /> : <Icon name="check" className="h-4 w-4" />}
-                  {uploading ? "Contrôle & enregistrement..." : "Valider et importer ce média"}
+                <button type="submit" className="btn btn-gold text-xs" disabled={savingManual}>
+                  {savingManual ? <Spinner className="h-4 w-4" /> : <Icon name="check" className="h-4 w-4" />}
+                  {savingManual ? "Enregistrement en cours..." : "Enregistrer ce média dans la bibliothèque"}
                 </button>
               </div>
             </div>
-          ) : null}
-        </form>
+          </form>
+        ) : null}
       </div>
 
       {/* ============================================================ */}
@@ -435,7 +630,7 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
           />
           <input
             className="input pl-9 text-xs"
-            placeholder="Rechercher par nom..."
+            placeholder="Rechercher par titre ou nom..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -466,110 +661,122 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
           description={
             search
               ? `Aucun fichier ne correspond à la recherche « ${search} ».`
-              : "Utilisez le formulaire ci-dessus pour importer une photo, une vidéo, un fichier audio ou un logo."
+              : "Utilisez le formulaire ci-dessus pour téléverser un fichier ou enregistrer un lien URL direct."
           }
         />
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {filteredAssets.map((asset) => (
-            <article
-              key={asset.id}
-              className="panel group relative flex flex-col overflow-hidden border border-gold-400/15 transition-all hover:border-gold-400/40 hover:shadow-xl"
-            >
-              {/* Zone d'aperçu média */}
-              <div className="relative h-44 w-full bg-night-950">
-                {asset.kind === "image" || asset.kind === "logo" ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={asset.url}
-                    alt={asset.title}
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                    loading="lazy"
-                  />
-                ) : asset.kind === "video" ? (
-                  <video src={asset.url} className="h-full w-full object-cover" muted controls preload="metadata" />
-                ) : (
-                  <div className="flex h-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-night-800 to-night-950 p-4 text-gold-300">
-                    <Icon name="music" className="h-10 w-10" />
-                    <audio src={asset.url} controls className="h-8 w-full max-w-[200px]" preload="none" />
+          {filteredAssets.map((asset) => {
+            const isExternal =
+              asset.storageKey.startsWith("http://") ||
+              asset.storageKey.startsWith("https://") ||
+              asset.bytes === 0;
+
+            return (
+              <article
+                key={asset.id}
+                className="panel group relative flex flex-col overflow-hidden border border-gold-400/15 transition-all hover:border-gold-400/40 hover:shadow-xl"
+              >
+                {/* Zone d'aperçu média */}
+                <div className="relative h-44 w-full bg-night-950">
+                  {asset.kind === "image" || asset.kind === "logo" ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={asset.url}
+                      alt={asset.title}
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      loading="lazy"
+                    />
+                  ) : asset.kind === "video" ? (
+                    <video src={asset.url} className="h-full w-full object-cover" muted controls preload="metadata" />
+                  ) : (
+                    <div className="flex h-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-night-800 to-night-950 p-4 text-gold-300">
+                      <Icon name="music" className="h-10 w-10" />
+                      <audio src={asset.url} controls className="h-8 w-full max-w-[200px]" preload="none" />
+                    </div>
+                  )}
+
+                  <div className="absolute left-2 top-2 flex flex-wrap gap-1">
+                    <span className="badge badge-gold text-[0.65rem] shadow">
+                      {asset.kind === "image"
+                        ? "Photo"
+                        : asset.kind === "video"
+                          ? "Vidéo"
+                          : asset.kind === "audio"
+                            ? "Audio"
+                            : "Logo"}
+                    </span>
+                    {isExternal ? (
+                      <span className="badge badge-blue text-[0.65rem] shadow">Lien URL</span>
+                    ) : null}
                   </div>
-                )}
-
-                <span className="badge badge-gold absolute left-2 top-2 text-[0.65rem] shadow">
-                  {asset.kind === "image"
-                    ? "Photo"
-                    : asset.kind === "video"
-                      ? "Vidéo"
-                      : asset.kind === "audio"
-                        ? "Audio"
-                        : "Logo"}
-                </span>
-              </div>
-
-              {/* Détails du fichier */}
-              <div className="flex flex-1 flex-col p-4">
-                <p className="serif truncate text-base font-semibold text-cream" title={asset.title}>
-                  {asset.title}
-                </p>
-                <p className="mt-0.5 truncate text-[0.72rem] text-cream/50" title={asset.originalName}>
-                  {asset.originalName} · {humanSize(asset.bytes)}
-                </p>
-
-                <div className="mt-3 flex flex-wrap gap-1">
-                  <span className={cn("badge text-[0.65rem]", asset.status === "validated" ? "badge-green" : "badge-red")}>
-                    <Icon name={asset.status === "validated" ? "check" : "alert"} className="h-3 w-3" />
-                    {asset.status === "validated" ? "Contrôlé OK" : "Rejeté"}
-                  </span>
-                  <span className="badge badge-muted text-[0.65rem]">.{asset.originalName.split(".").pop()}</span>
                 </div>
 
-                {/* Boutons d'action */}
-                <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-4">
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm text-xs !px-2"
-                    onClick={() => setPreview(asset)}
-                    title="Voir les détails et le rapport de contrôle"
-                  >
-                    <Icon name="info" className="h-3.5 w-3.5" />
-                    <span>Détails</span>
-                  </button>
+                {/* Détails du fichier */}
+                <div className="flex flex-1 flex-col p-4">
+                  <p className="serif truncate text-base font-semibold text-cream" title={asset.title}>
+                    {asset.title}
+                  </p>
+                  <p className="mt-0.5 truncate text-[0.72rem] text-cream/50" title={asset.originalName}>
+                    {asset.originalName} {asset.bytes > 0 ? `· ${humanSize(asset.bytes)}` : ""}
+                  </p>
 
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm text-xs !px-2"
-                    onClick={() => void handleCopyUrl(asset.url)}
-                    title="Copier le lien public du fichier"
-                  >
-                    <Icon name="link" className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="mt-3 flex flex-wrap gap-1">
+                    <span className={cn("badge text-[0.65rem]", asset.status === "validated" ? "badge-green" : "badge-red")}>
+                      <Icon name={asset.status === "validated" ? "check" : "alert"} className="h-3 w-3" />
+                      {asset.status === "validated" ? "Validé" : "Rejeté"}
+                    </span>
+                    <span className="badge badge-muted text-[0.65rem]">.{asset.originalName.split(".").pop()}</span>
+                  </div>
 
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm text-xs !px-2"
-                    onClick={() => {
-                      const next = window.prompt("Nouveau titre pour ce média :", asset.title);
-                      if (next && next.trim() && next !== asset.title) {
-                        void rename(asset, next.trim());
-                      }
-                    }}
-                    title="Renommer ce média"
-                  >
-                    <Icon name="edit" className="h-3.5 w-3.5" />
-                  </button>
+                  {/* Boutons d'action */}
+                  <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-4">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm text-xs !px-2"
+                      onClick={() => setPreview(asset)}
+                      title="Voir les détails et le rapport de contrôle"
+                    >
+                      <Icon name="info" className="h-3.5 w-3.5" />
+                      <span>Détails</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm text-xs ml-auto !px-2"
-                    onClick={() => void remove(asset)}
-                    title="Supprimer ce média"
-                  >
-                    <Icon name="trash" className="h-3.5 w-3.5" />
-                  </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm text-xs !px-2"
+                      onClick={() => void handleCopyUrl(asset.url)}
+                      title="Copier le lien public du fichier"
+                    >
+                      <Icon name="link" className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm text-xs !px-2"
+                      onClick={() => {
+                        const next = window.prompt("Nouveau titre pour ce média :", asset.title);
+                        if (next && next.trim() && next !== asset.title) {
+                          void rename(asset, next.trim());
+                        }
+                      }}
+                      title="Renommer ce média"
+                    >
+                      <Icon name="edit" className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm text-xs ml-auto !px-2"
+                      onClick={() => void remove(asset)}
+                      title="Supprimer ce média"
+                    >
+                      <Icon name="trash" className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       )}
 
@@ -593,10 +800,10 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
               {[
                 ["Type", preview.kind],
                 ["Format MIME", preview.mimeType],
-                ["Taille sur disque", humanSize(preview.bytes)],
+                ["Taille", humanSize(preview.bytes)],
                 ["Empreinte SHA-256", preview.sha256.slice(0, 16) + "…"],
                 ["Nom d'origine", preview.originalName],
-                ["Clé de stockage", preview.storageKey],
+                ["Clé / URL de stockage", preview.storageKey],
               ].map(([lbl, val]) => (
                 <div key={lbl} className="panel-soft px-3 py-2">
                   <dt className="text-cream/45">{lbl}</dt>
@@ -620,8 +827,47 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
       {/* Modal Résultat du contrôle après upload */}
       <Modal open={Boolean(report)} onClose={() => setReport(null)} title="Résultat de l'importation">
         {report ? (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <p className="serif text-lg text-cream">{report.title}</p>
+
+            {/* Encart spécifique et très explicite si Erreur 413 */}
+            {report.is413 ? (
+              <div className="rounded-xl border border-amber-400/40 bg-amber-950/30 p-4 text-xs leading-relaxed text-amber-100">
+                <p className="font-semibold text-amber-200 mb-1 flex items-center gap-2 text-sm">
+                  <Icon name="alert" className="h-4 w-4 text-amber-300" />
+                  Pourquoi cette erreur 413 est apparue ?
+                </p>
+                <p className="mt-1">
+                  Ce fichier audio ou vidéo dépasse la limite maximale autorisée pour un téléversement direct sur votre hébergeur (Vercel limite à 4,5 Mo par requête, et Nginx à 1 Mo par défaut).
+                </p>
+                <div className="mt-3 rounded-lg bg-black/40 p-3 border border-amber-400/30">
+                  <p className="font-medium text-gold-200 mb-1">
+                    Solution immédiate (contourne la limite à 100%) :
+                  </p>
+                  <p>
+                    Cliquez sur le bouton ci-dessous pour passer en mode <strong className="text-cream">« Ajouter par Lien / URL »</strong>. Vous pourrez coller directement le lien web de votre chanson (Dropbox, Google Drive, Cloudinary ou dossier public) sans aucune limite de taille !
+                  </p>
+                </div>
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="button"
+                    className="btn btn-gold btn-sm"
+                    onClick={() => {
+                      setImportMode("url");
+                      setUploadKind("audio");
+                      if (report.suggestedTitle) {
+                        setManualTitle(report.suggestedTitle);
+                      }
+                      setReport(null);
+                    }}
+                  >
+                    <Icon name="link" className="h-4 w-4" />
+                    Passer au mode « Ajouter par Lien / URL »
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             <ul className="space-y-1 text-xs">
               {report.lines.map((line, idx) => (
                 <li
@@ -638,8 +884,9 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
                 </li>
               ))}
             </ul>
-            <div className="flex justify-end pt-3">
-              <button type="button" className="btn btn-gold btn-sm" onClick={() => setReport(null)}>
+
+            <div className="flex justify-end pt-2">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setReport(null)}>
                 Fermer
               </button>
             </div>

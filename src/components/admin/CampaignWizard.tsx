@@ -176,6 +176,31 @@ export function CampaignWizard({
     }
   };
 
+  const addByUrl = async (
+    url: string,
+    title: string,
+    kind: "image" | "video" | "audio" | "logo",
+  ) => {
+    setBusy(true);
+    try {
+      const result = await api.post<{ asset: ClientAsset; report: string[] }>("/api/media", {
+        url,
+        title,
+        kind,
+      });
+      setAssets((prev) => [result.asset, ...prev]);
+      if (kind === "image") set("photoAssetId", result.asset.id);
+      if (kind === "video") set("videoAssetId", result.asset.id);
+      if (kind === "audio") set("audioAssetId", result.asset.id);
+      if (kind === "logo") set("logoAssetId", result.asset.id);
+      notify(`Média « ${result.asset.title} » ajouté par URL et sélectionné`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Ajout impossible", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submit = async () => {
     if (Object.keys(errors).length) {
       notify(Object.values(errors)[0], "error");
@@ -347,9 +372,11 @@ export function CampaignWizard({
                 selectedId={form.photoAssetId}
                 onSelect={(id) => set("photoAssetId", id)}
                 onUpload={(file) => void upload(file, "image")}
+                onAddByUrl={(url, title) => addByUrl(url, title, "image")}
                 busy={busy}
                 error={errors.photo}
                 accept="image/*"
+                urlPlaceholder="https://.../photo.jpg ou /images/photo.jpg"
               />
 
               {form.mediaMode !== "photo" ? (
@@ -360,9 +387,11 @@ export function CampaignWizard({
                   selectedId={form.videoAssetId}
                   onSelect={(id) => set("videoAssetId", id)}
                   onUpload={(file) => void upload(file, "video")}
+                  onAddByUrl={(url, title) => addByUrl(url, title, "video")}
                   busy={busy}
                   error={errors.video}
                   accept="video/*"
+                  urlPlaceholder="https://.../video.mp4 ou /videos/video.mp4"
                 />
               ) : null}
 
@@ -373,8 +402,10 @@ export function CampaignWizard({
                 selectedId={form.audioAssetId}
                 onSelect={(id) => set("audioAssetId", id)}
                 onUpload={(file) => void upload(file, "audio")}
+                onAddByUrl={(url, title) => addByUrl(url, title, "audio")}
                 busy={busy}
                 accept="audio/*"
+                urlPlaceholder="https://.../chanson.mp3 ou /audio/chanson.mp3"
                 optional
               />
 
@@ -385,8 +416,10 @@ export function CampaignWizard({
                 selectedId={form.logoAssetId}
                 onSelect={(id) => set("logoAssetId", id)}
                 onUpload={(file) => void upload(file, "logo")}
+                onAddByUrl={(url, title) => addByUrl(url, title, "logo")}
                 busy={busy}
                 accept="image/*"
+                urlPlaceholder="https://.../logo.png ou /branding/vino-esvi-logo.png"
                 optional
               />
 
@@ -615,9 +648,11 @@ function MediaPicker({
   selectedId,
   onSelect,
   onUpload,
+  onAddByUrl,
   busy,
   error,
   accept,
+  urlPlaceholder,
   optional,
 }: {
   title: string;
@@ -626,11 +661,26 @@ function MediaPicker({
   selectedId: string;
   onSelect: (id: string) => void;
   onUpload: (file: File) => void;
+  onAddByUrl?: (url: string, title: string) => Promise<void>;
   busy: boolean;
   error?: string;
   accept: string;
+  urlPlaceholder?: string;
   optional?: boolean;
 }) {
+  const [showUrl, setShowUrl] = useState(false);
+  const [inputUrl, setInputUrl] = useState("");
+  const [inputTitle, setInputTitle] = useState("");
+
+  const handleUrlSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inputUrl.trim() || !onAddByUrl) return;
+    await onAddByUrl(inputUrl.trim(), inputTitle.trim());
+    setInputUrl("");
+    setInputTitle("");
+    setShowUrl(false);
+  };
+
   return (
     <div className="panel-soft p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -638,21 +688,74 @@ function MediaPicker({
           <Icon name={icon} className="h-4 w-4 text-gold-300" />
           {title} {optional ? <span className="text-xs text-cream/40">(facultatif)</span> : null}
         </p>
-        <label className="btn btn-ghost btn-sm cursor-pointer">
-          {busy ? <Spinner className="h-3.5 w-3.5" /> : <Icon name="upload" className="h-3.5 w-3.5" />}
-          Importer un fichier
-          <input
-            type="file"
-            accept={accept}
-            className="hidden"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) onUpload(file);
-              event.target.value = "";
-            }}
-          />
-        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          {onAddByUrl ? (
+            <button
+              type="button"
+              className={cn("btn btn-sm", showUrl ? "btn-gold" : "btn-ghost")}
+              onClick={() => setShowUrl((v) => !v)}
+              title="Ajouter un lien URL direct sans limite de taille (erreur 413)"
+            >
+              <Icon name="link" className="h-3.5 w-3.5" />
+              {showUrl ? "Fermer URL" : "+ Lien URL"}
+            </button>
+          ) : null}
+
+          <label className="btn btn-ghost btn-sm cursor-pointer">
+            {busy ? <Spinner className="h-3.5 w-3.5" /> : <Icon name="upload" className="h-3.5 w-3.5" />}
+            Importer un fichier
+            <input
+              type="file"
+              accept={accept}
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) onUpload(file);
+                event.target.value = "";
+              }}
+            />
+          </label>
+        </div>
       </div>
+
+      {showUrl ? (
+        <form
+          onSubmit={handleUrlSubmit}
+          className="anim-rise mb-3 rounded-xl border border-gold-400/30 bg-black/40 p-3 space-y-2"
+        >
+          <p className="text-xs font-semibold text-gold-200">
+            Ajouter par lien URL (sans limite de taille, contourne l&apos;erreur 413) :
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <input
+              className="input text-xs font-mono"
+              placeholder={urlPlaceholder || "https://.../fichier.mp3 ou /audio/fichier.mp3"}
+              value={inputUrl}
+              onChange={(e) => setInputUrl(e.target.value)}
+              required
+            />
+            <input
+              className="input text-xs"
+              placeholder="Titre pour ce média (ex: L'amour ne passera au2)"
+              value={inputTitle}
+              onChange={(e) => setInputTitle(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm text-xs"
+              onClick={() => setShowUrl(false)}
+            >
+              Annuler
+            </button>
+            <button type="submit" className="btn btn-gold btn-sm text-xs" disabled={busy || !inputUrl.trim()}>
+              {busy ? <Spinner className="h-3.5 w-3.5" /> : <Icon name="check" className="h-3.5 w-3.5" />}
+              Enregistrer et sélectionner
+            </button>
+          </div>
+        </form>
+      ) : null}
       {error ? <p className="mb-2 text-xs text-rose-300">{error}</p> : null}
       {assets.length === 0 ? (
         <p className="text-xs text-cream/45">Aucun fichier dans la bibliothèque pour ce type.</p>

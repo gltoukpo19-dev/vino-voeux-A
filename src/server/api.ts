@@ -877,6 +877,67 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
     }
 
     if (path === "media" && method === "POST") {
+      const contentType = request.headers.get("content-type") || "";
+      if (contentType.includes("application/json")) {
+        const payload = await body(request);
+        const url = str(payload.url).trim();
+        if (!url) return fail("L'URL ou le chemin du fichier est obligatoire.");
+        if (!/^https?:\/\//i.test(url) && !url.startsWith("/")) {
+          return fail(
+            "L'URL doit être une adresse web (commençant par http:// ou https://) ou un chemin local (commençant par /).",
+          );
+        }
+        const requestedKind = str(payload.kind) as MediaKind;
+        const kind: MediaKind = ["image", "video", "audio", "logo"].includes(requestedKind)
+          ? requestedKind
+          : "audio";
+
+        // Normalisation d'URLs de stockage cloud pour lecture directe
+        let normalizedUrl = url;
+        if (normalizedUrl.includes("dropbox.com") && normalizedUrl.includes("dl=0")) {
+          normalizedUrl = normalizedUrl.replace("dl=0", "raw=1");
+        }
+
+        const cleanName =
+          normalizedUrl.split("/").pop()?.split("?")[0]?.replace(/[^a-zA-Z0-9._-]/g, "_") ||
+          `${kind}-manuel`;
+        const title = str(payload.title).trim() || cleanName.replace(/\.[^.]+$/, "") || "Média manuel";
+
+        const ext = (cleanName.split(".").pop() ?? "").toLowerCase();
+        let mimeType = str(payload.mimeType).trim();
+        if (!mimeType) {
+          if (kind === "audio")
+            mimeType = ext === "wav" ? "audio/wav" : ext === "ogg" ? "audio/ogg" : "audio/mpeg";
+          else if (kind === "video")
+            mimeType = ext === "webm" ? "video/webm" : "video/mp4";
+          else
+            mimeType = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+        }
+
+        const [row] = await db
+          .insert(mediaAssets)
+          .values({
+            kind,
+            title,
+            originalName: cleanName,
+            storageKey: normalizedUrl,
+            mimeType,
+            bytes: num(payload.bytes, 0),
+            sha256: sha256(normalizedUrl).slice(0, 32),
+            status: "validated",
+            controlReport: [
+              "Média ajouté manuellement par URL / lien web",
+              `Lien configuré : ${normalizedUrl}`,
+              `Type déclaré : ${kind} (${mimeType})`,
+              "Ce média contourne les limites de taille de fichier de l'hébergement (erreur 413).",
+            ],
+            campaignId: str(payload.campaignId) || null,
+          })
+          .returning();
+
+        return json({ asset: { ...row, url: assetUrl(row) }, report: row.controlReport }, 201);
+      }
+
       return handleUpload(request, ["image", "video", "audio", "logo"]);
     }
 

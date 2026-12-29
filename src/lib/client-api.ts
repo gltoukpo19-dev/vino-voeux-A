@@ -23,8 +23,19 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     data = { raw: text };
   }
   if (!response.ok) {
-    const message =
-      (data as { error?: string })?.error ?? `Erreur ${response.status}`;
+    let message = (data as { error?: string })?.error;
+    if (!message) {
+      if (response.status === 413) {
+        message =
+          "Erreur 413 : Fichier trop volumineux pour l'hébergement (Vercel limite les téléversements directs à 4,5 Mo ; Nginx à 1 Mo par défaut). Utilisez le mode « Ajouter par URL / Lien web » ci-dessous pour insérer directement votre musique ou vidéo sans limite de taille.";
+      } else if (response.status === 401) {
+        message = "Session expirée. Veuillez vous reconnecter à l'espace administrateur.";
+      } else if (response.status === 504) {
+        message = "Erreur 504 : Délai d'attente dépassé lors de l'envoi du fichier.";
+      } else {
+        message = `Erreur ${response.status}`;
+      }
+    }
     throw new ApiError(message, response.status);
   }
   return data as T;

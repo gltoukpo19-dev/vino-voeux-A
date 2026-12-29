@@ -252,5 +252,13 @@ export function buildStorageKey(kind: MediaKind, originalName: string, buffer: B
 }
 
 export function fileUrl(storageKey: string): string {
+  if (!storageKey) return "";
+  if (
+    storageKey.startsWith("http://") ||
+    storageKey.startsWith("https://") ||
+    storageKey.startsWith("/")
+  ) {
+    return storageKey;
+  }
   return `/api/files/${storageKey}`;
 }

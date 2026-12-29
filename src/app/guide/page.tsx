@@ -468,7 +468,7 @@ git pull && npm install && npx drizzle-kit push && npm run build && pm2 restart 
                 {[
                   ["« DATABASE_URL is required »", "Le fichier .env est absent ou mal chargé : vérifiez sa présence à la racine et redémarrez."],
                   ["Les liens pointent vers localhost", "Renseignez NEXT_PUBLIC_APP_URL avec le domaine public puis relancez npm run build."],
-                  ["Erreur 413 à l'import d'une vidéo", "Augmentez client_max_body_size dans Nginx (250 M conseillé)."],
+                  ["« Erreur 413 » à l'import d'un audio MP3 ou d'une vidéo", "Le fichier dépasse la limite d'envoi direct de votre hébergeur (Vercel plafonne à 4,5 Mo ; Nginx à 1 Mo par défaut). Solution immédiate : dans /admin/medias, utilisez l'onglet « Ajouter manuellement par Lien / URL » pour lier votre MP3 (Dropbox, Google Drive, S3/Cloudinary, ou dossier /public/audio/) sans limite de taille. Sur Nginx, ajoutez 'client_max_body_size 250M;'."],
                   ["La musique ne démarre pas", "Normal sur le premier chargement sans geste de l'utilisateur : le bouton « Ouvrir ma carte » / « Écouter mon message » lance l'audio. La carte reste complète sans son."],
                   ["Le logo ne se met pas à jour", "Videz le cache du service worker (DevTools → Application → Unregister) et rechargez."],
                   ["Un verset manque pour un thème", "Banque de versets → « Restaurer le fonds », ou ajoutez le verset avec sa traduction et sa licence."],
