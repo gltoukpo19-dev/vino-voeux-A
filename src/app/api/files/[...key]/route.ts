@@ -6,9 +6,12 @@ import { ensureSeed } from "@/db/seed";
 import { db } from "@/db";
 import { mediaAssets } from "@/db/schema";
 import { getSettings } from "@/lib/settings";
+import { OFFICIAL_LOGO_BASE64 } from "@/lib/branding-logo";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function resolveKey(segments: string[]): string | null {
   const key = segments.filter(Boolean).join("/");
@@ -41,8 +44,8 @@ const TYPES: Record<string, string> = {
   ".flac": "audio/flac",
 };
 
-const FALLBACK_LOGO_PNG = path.join(process.cwd(), "public", "branding", "vino-esvi-logo.png");
 const FALLBACK_PHOTO_JPG = path.join(process.cwd(), "public", "demo", "carte-etoiles.jpg");
+const FALLBACK_AUDIO_WAV = path.join(process.cwd(), "public", "audio", "ambiance-vino.wav");
 
 function sliceBufferForRange(
   buffer: Buffer,
@@ -129,66 +132,89 @@ export async function GET(request: Request, ctx: { params: Promise<{ key?: strin
     });
   }
 
-  // 2. Si le fichier physique est absent du disque (redémarrage conteneur / Vercel),
-  //    recherche dans PostgreSQL par clé de stockage, identifiant ou sha256
-  const rows = await db
-    .select()
-    .from(mediaAssets)
-    .where(
-      or(
-        eq(mediaAssets.storageKey, rawKey),
-        ilike(mediaAssets.storageKey, `%${lastSeg}`),
-        eq(mediaAssets.id, lastSeg),
-        eq(mediaAssets.sha256, lastSeg),
-      ),
-    )
-    .limit(1);
+  // 2. Si le fichier physique est absent du disque (Vercel ou conteneur redémarré),
+  //    recherche dans PostgreSQL avec clause WHERE sécurisée (aucun cast invalide de UUID)
+  const isUuid = UUID_REGEX.test(lastSeg);
+  const whereConditions = [
+    eq(mediaAssets.storageKey, rawKey),
+    ilike(mediaAssets.storageKey, `%${lastSeg}`),
+    eq(mediaAssets.sha256, lastSeg),
+  ];
+  if (isUuid) {
+    whereConditions.push(eq(mediaAssets.id, lastSeg));
+  }
 
-  const asset = rows[0];
-  if (asset) {
-    // Si c'est une URL externe (Cloudinary, Dropbox, S3, etc.)
-    if (asset.storageKey.startsWith("http://") || asset.storageKey.startsWith("https://")) {
-      return Response.redirect(asset.storageKey, 302);
-    }
+  try {
+    const rows = await db
+      .select()
+      .from(mediaAssets)
+      .where(or(...whereConditions))
+      .limit(1);
 
-    // Si le binaire est sauvegardé en base PostgreSQL (Neon)
-    if (asset.dataBase64) {
-      const buffer = Buffer.from(asset.dataBase64, "base64");
-      // Tentative de réécriture sur disque pour restaurer le cache
-      try {
-        persistBuffer(buffer, asset.storageKey);
-      } catch {
-        /* silencieux sur filesystem en lecture seule */
+    const asset = rows[0];
+    if (asset) {
+      // Si c'est une URL externe (Cloudinary, Dropbox, S3, etc.)
+      if (asset.storageKey.startsWith("http://") || asset.storageKey.startsWith("https://")) {
+        return Response.redirect(asset.storageKey, 302);
       }
-      return sliceBufferForRange(
-        buffer,
-        asset.mimeType || "application/octet-stream",
-        request.headers.get("range"),
-      );
+
+      // Si le binaire est sauvegardé en base PostgreSQL (Neon)
+      if (asset.dataBase64) {
+        const buffer = Buffer.from(asset.dataBase64, "base64");
+        try {
+          persistBuffer(buffer, asset.storageKey);
+        } catch {
+          /* silencieux sur filesystem en lecture seule */
+        }
+        return sliceBufferForRange(
+          buffer,
+          asset.mimeType || "application/octet-stream",
+          request.headers.get("range"),
+        );
+      }
     }
+  } catch (err) {
+    console.error("[files] Erreur lecture PostgreSQL :", err);
   }
 
   // 3. Replis de secours intelligents garantissant zéro image ou logo brisé :
   const isLogo = segments.some((s) => s.toLowerCase().includes("logo"));
   if (isLogo) {
-    const settings = await getSettings();
-    if (settings.logoData && settings.logoData.startsWith("data:")) {
-      const match = /^data:([^;]+);base64,(.+)$/.exec(settings.logoData);
-      if (match) {
-        const buf = Buffer.from(match[2], "base64");
-        return sliceBufferForRange(buf, match[1] || "image/png", request.headers.get("range"));
+    try {
+      const settings = await getSettings();
+      if (settings?.logoData && settings.logoData.startsWith("data:")) {
+        const match = /^data:([^;]+);base64,(.+)$/.exec(settings.logoData);
+        if (match) {
+          const buf = Buffer.from(match[2], "base64");
+          return sliceBufferForRange(buf, match[1] || "image/png", request.headers.get("range"));
+        }
       }
+    } catch {
+      /* silencieux */
     }
-    if (existsSync(FALLBACK_LOGO_PNG)) {
-      const buf = readFileSync(FALLBACK_LOGO_PNG);
-      return sliceBufferForRange(buf, "image/png", request.headers.get("range"));
-    }
+    // Logo officiel original garanti en mémoire (zéro dépendance disque)
+    const buf = Buffer.from(OFFICIAL_LOGO_BASE64, "base64");
+    return sliceBufferForRange(buf, "image/png", request.headers.get("range"));
   }
 
   const isImage = segments.some((s) => s.toLowerCase().includes("image"));
   if (isImage && existsSync(FALLBACK_PHOTO_JPG)) {
-    const buf = readFileSync(FALLBACK_PHOTO_JPG);
-    return sliceBufferForRange(buf, "image/jpeg", request.headers.get("range"));
+    try {
+      const buf = readFileSync(FALLBACK_PHOTO_JPG);
+      return sliceBufferForRange(buf, "image/jpeg", request.headers.get("range"));
+    } catch {
+      /* silencieux */
+    }
+  }
+
+  const isAudio = segments.some((s) => s.toLowerCase().includes("audio"));
+  if (isAudio && existsSync(FALLBACK_AUDIO_WAV)) {
+    try {
+      const buf = readFileSync(FALLBACK_AUDIO_WAV);
+      return sliceBufferForRange(buf, "audio/wav", request.headers.get("range"));
+    } catch {
+      /* silencieux */
+    }
   }
 
   return new Response("Fichier introuvable", { status: 404 });

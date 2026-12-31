@@ -1,12 +1,8 @@
-import { existsSync, readFileSync } from "fs";
-import path from "path";
+import { OFFICIAL_LOGO_BASE64 } from "@/lib/branding-logo";
 import { getSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-
-const FALLBACK_PNG = path.join(process.cwd(), "public", "branding", "vino-esvi-logo.png");
-const FALLBACK_JPG = path.join(process.cwd(), "public", "branding", "vino-esvi-logo.jpg");
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -37,52 +33,14 @@ export async function GET(request: Request) {
     }
   }
 
-  // 3. Si un chemin statique ou URL externe est configuré
-  if (
-    !reset &&
-    settings?.logoUrl &&
-    settings.logoUrl !== "/api/branding/logo" &&
-    !settings.logoUrl.startsWith("/api/files/")
-  ) {
-    if (settings.logoUrl.startsWith("http://") || settings.logoUrl.startsWith("https://")) {
-      return Response.redirect(settings.logoUrl, 302);
-    }
-  }
-
-  // 4. Logo original officiel du ministère (garantie absolue) :
-  // Si le fichier physique existe sur le disque, on le sert directement.
-  if (existsSync(FALLBACK_PNG)) {
-    try {
-      const buf = readFileSync(FALLBACK_PNG);
-      return new Response(new Uint8Array(buf), {
-        status: 200,
-        headers: {
-          "content-type": "image/png",
-          "content-length": String(buf.length),
-          "cache-control": "public, max-age=31536000, immutable",
-        },
-      });
-    } catch {
-      /* silencieux */
-    }
-  }
-
-  if (existsSync(FALLBACK_JPG)) {
-    try {
-      const buf = readFileSync(FALLBACK_JPG);
-      return new Response(new Uint8Array(buf), {
-        status: 200,
-        headers: {
-          "content-type": "image/jpeg",
-          "content-length": String(buf.length),
-          "cache-control": "public, max-age=86400",
-        },
-      });
-    } catch {
-      /* silencieux */
-    }
-  }
-
-  // 5. Redirection de secours vers l'asset statique servi par Next.js / Vercel CDN
-  return Response.redirect(new URL("/branding/vino-esvi-logo.png", request.url), 302);
+  // 3. Logo officiel original garanti en mémoire (zéro dépendance disque, zéro erreur 404 sur Vercel)
+  const officialBuf = Buffer.from(OFFICIAL_LOGO_BASE64, "base64");
+  return new Response(new Uint8Array(officialBuf), {
+    status: 200,
+    headers: {
+      "content-type": "image/png",
+      "content-length": String(officialBuf.length),
+      "cache-control": "public, max-age=31536000, immutable",
+    },
+  });
 }

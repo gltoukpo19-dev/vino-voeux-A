@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StarField } from "@/components/StarField";
 import { Icon } from "@/components/ui";
 import { themeLabel } from "@/lib/verse-bank";
+import { OFFICIAL_LOGO_DATA_URL } from "@/lib/branding-logo";
+import { cn } from "@/lib/utils";
 
 export type CardData = {
   state: "ok" | "expired" | "not_started" | "not_found";
@@ -52,9 +54,9 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
   const [audioReady, setAudioReady] = useState(false);
   const [videoOk, setVideoOk] = useState(true);
 
-  // Logo avec repli automatique vers l'emblème officiel original
+  // Logo avec repli automatique vers l'emblème officiel original (data URL garanti sans 404)
   const [logoSrc, setLogoSrc] = useState<string>(
-    card.media.logo || "/branding/vino-esvi-logo.png",
+    card.media.logo || OFFICIAL_LOGO_DATA_URL,
   );
 
   // Photo avec repli automatique si le lien du serveur est brisé ou manquant
@@ -175,12 +177,12 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={logoSrc}
-              alt="Logo officiel du ministère VINO-ESVI"
+              alt="VINO-ESVI"
               width={80}
               height={80}
               loading="eager"
               decoding="async"
-              onError={() => setLogoSrc("/branding/vino-esvi-logo.png")}
+              onError={() => setLogoSrc(OFFICIAL_LOGO_DATA_URL)}
               className="h-full w-full rounded-full object-contain aspect-square"
             />
           </div>
@@ -234,12 +236,12 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={logoSrc}
-              alt="Emblème officiel du ministère VINO-ESVI"
+              alt="VINO-ESVI"
               width={112}
               height={112}
               loading="eager"
               decoding="async"
-              onError={() => setLogoSrc("/branding/vino-esvi-logo.png")}
+              onError={() => setLogoSrc(OFFICIAL_LOGO_DATA_URL)}
               className="h-full w-full rounded-full object-contain aspect-square"
             />
           </div>
@@ -299,12 +301,12 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={logoSrc}
-                alt="Emblème officiel du ministère VINO-ESVI"
+                alt="VINO-ESVI"
                 width={64}
                 height={64}
                 loading="eager"
                 decoding="async"
-                onError={() => setLogoSrc("/branding/vino-esvi-logo.png")}
+                onError={() => setLogoSrc(OFFICIAL_LOGO_DATA_URL)}
                 className="h-full w-full rounded-full object-contain aspect-square"
               />
             </div>
