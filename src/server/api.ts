@@ -1086,19 +1086,85 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
     }
 
     if (path === "settings/logo" && method === "POST") {
-      const response = await handleUpload(request, ["logo", "image"]);
-      if (response.status >= 400) return response;
-      const payload = (await response.clone().json()) as {
-        asset: { id: string; url?: string; storageKey?: string };
-      };
-      const logoUrl =
-        payload.asset.url ||
-        (payload.asset.storageKey ? `/api/files/${payload.asset.storageKey}` : `/api/files/${payload.asset.id}`);
+      let form: FormData;
+      try {
+        form = await request.formData();
+      } catch (error) {
+        return fail("Format de formulaire invalide : multipart/form-data attendu.", 400);
+      }
+      const file = form.get("file");
+      if (!(file instanceof File)) return fail("Aucun fichier reçu (champ « file »).");
+
+      const buffer = Buffer.from(await file.arrayBuffer());
+      const control = controlFile(buffer, file.name, file.type || "image/png", "logo");
+      if (!control.ok) {
+        return json({ error: "Contrôle du logo échoué.", report: control.report, status: "rejected" }, 422);
+      }
+
+      // 1. Sauvegarde sur disque si possible
+      const storageKey = buildStorageKey("logo", file.name, buffer);
+      try {
+        persistBuffer(buffer, storageKey);
+      } catch {
+        /* silencieux sur hébergement read-only / serverless */
+      }
+
+      // 2. Data URL base64 persistée à 100% dans PostgreSQL (Neon)
+      const mimeType = file.type || "image/png";
+      const base64 = buffer.toString("base64");
+      const logoData = `data:${mimeType};base64,${base64}`;
+
+      // 3. Enregistrement dans mediaAssets
+      let assetRow;
+      try {
+        const [row] = await db
+          .insert(mediaAssets)
+          .values({
+            kind: "logo",
+            title: str(form.get("title")).trim() || `Logo officiel — ${file.name}`,
+            originalName: file.name,
+            storageKey,
+            mimeType,
+            bytes: buffer.length,
+            sha256: sha256(buffer),
+            status: "validated",
+            controlReport: control.report,
+          })
+          .returning();
+        assetRow = row;
+      } catch {
+        /* silencieux si table indisponible */
+      }
+
+      // 4. PERSISTANCE GARANTIE DANS POSTGRESQL :
+      // logoData contient le fichier encodé dans la base Neon,
+      // logoUrl pointe vers la route permanente /api/branding/logo.
+      // Même après fermeture, redémarrage ou extinction du serveur,
+      // le logo ne sera JAMAIS perdu !
+      const timestamp = Date.now();
       const settings = await saveSettings({
-        logoAssetId: payload.asset.id,
-        logoUrl,
+        logoAssetId: assetRow?.id ?? null,
+        logoData,
+        logoUrl: `/api/branding/logo?t=${timestamp}`,
+        logoMimeType: mimeType,
+        logoUpdatedAt: new Date().toISOString(),
       });
-      return json({ settings, asset: payload.asset });
+
+      return json({
+        settings,
+        asset: assetRow ? { ...assetRow, url: settings.logoUrl } : { id: "custom-logo", url: settings.logoUrl },
+      });
+    }
+
+    if (path === "settings/logo/reset" && method === "POST") {
+      const settings = await saveSettings({
+        logoAssetId: null,
+        logoData: null,
+        logoUrl: "/api/branding/logo?default=1",
+        logoMimeType: "image/jpeg",
+        logoUpdatedAt: new Date().toISOString(),
+      });
+      return json({ settings, ok: true });
     }
 
     if (path === "settings/password" && method === "POST") {

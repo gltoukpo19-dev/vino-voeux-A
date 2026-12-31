@@ -1,10 +1,11 @@
-import { createReadStream, existsSync, statSync } from "fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "fs";
 import path from "path";
 import { or, eq } from "drizzle-orm";
 import { UPLOAD_ROOT } from "@/lib/media";
 import { ensureSeed } from "@/db/seed";
 import { db } from "@/db";
 import { mediaAssets } from "@/db/schema";
+import { getSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -38,6 +39,8 @@ const TYPES: Record<string, string> = {
   ".aac": "audio/aac",
 };
 
+const FALLBACK_LOGO = path.join(process.cwd(), "public", "branding", "vino-esvi-logo.jpg");
+
 export async function GET(request: Request, ctx: { params: Promise<{ key?: string[] }> }) {
   await ensureSeed();
   const { key } = await ctx.params;
@@ -52,7 +55,43 @@ export async function GET(request: Request, ctx: { params: Promise<{ key?: strin
       .limit(1);
     if (asset) full = resolveKey(asset.storageKey.split("/"));
   }
-  if (!full) return new Response("Fichier introuvable", { status: 404 });
+
+  // Repli de secours pour les logos :
+  // Si le fichier sur disque est introuvable (redémarrage de serveur éphémère / Vercel),
+  // on lit le logo stocké dans PostgreSQL pour éviter toute image brisée ou 404.
+  if (!full) {
+    const isLogo = segments.some((s) => s.toLowerCase().includes("logo"));
+    if (isLogo) {
+      const settings = await getSettings();
+      if (settings.logoData && settings.logoData.startsWith("data:")) {
+        const match = /^data:([^;]+);base64,(.+)$/.exec(settings.logoData);
+        if (match) {
+          const mime = match[1];
+          const buf = Buffer.from(match[2], "base64");
+          return new Response(buf, {
+            status: 200,
+            headers: {
+              "content-type": mime,
+              "content-length": String(buf.length),
+              "cache-control": "public, max-age=86400",
+            },
+          });
+        }
+      }
+      if (existsSync(FALLBACK_LOGO)) {
+        const buf = readFileSync(FALLBACK_LOGO);
+        return new Response(buf, {
+          status: 200,
+          headers: {
+            "content-type": "image/jpeg",
+            "content-length": String(buf.length),
+            "cache-control": "public, max-age=86400",
+          },
+        });
+      }
+    }
+    return new Response("Fichier introuvable", { status: 404 });
+  }
 
   const stat = statSync(/* turbopackIgnore: true */ full);
   const type = TYPES[path.extname(full).toLowerCase()] ?? "application/octet-stream";

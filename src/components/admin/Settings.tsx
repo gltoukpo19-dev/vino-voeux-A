@@ -39,9 +39,23 @@ export function SettingsPanel({ initial }: { initial: ClientSettings }) {
       form.set("title", `Logo officiel — ${file.name}`);
       const data = await api.post<{ settings: ClientSettings }>("/api/settings/logo", form);
       setSettings(data.settings);
-      notify("Logo officiel installé : il s'affiche sur l'application et sur les cartes");
+      notify("Logo officiel installé et enregistré en base de données : il reste conservé de manière permanente");
     } catch (err) {
       notify(err instanceof Error ? err.message : "Logo refusé par le contrôle", "error");
+    } finally {
+      setLogoBusy(false);
+    }
+  };
+
+  const resetLogo = async () => {
+    if (!window.confirm("Restaurer le logo officiel par défaut du ministère ?")) return;
+    setLogoBusy(true);
+    try {
+      const data = await api.post<{ settings: ClientSettings }>("/api/settings/logo/reset");
+      setSettings(data.settings);
+      notify("Logo par défaut restauré");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erreur", "error");
     } finally {
       setLogoBusy(false);
     }
@@ -114,16 +128,25 @@ export function SettingsPanel({ initial }: { initial: ClientSettings }) {
             <div className="text-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={settings.logoUrl}
+                src={settings.logoData || settings.logoUrl}
                 alt="Logo du ministère VINO-ESVI"
-                className="h-28 w-28 rounded-full object-cover gold-ring anim-glow"
+                className="h-28 w-28 rounded-full object-cover gold-ring anim-glow mx-auto"
               />
               <p className="mt-2 text-xs text-cream/45">Aperçu actuel</p>
+              {settings.logoData ? (
+                <span className="badge badge-green mt-1 text-[0.65rem]">
+                  ✓ Enregistré en base PostgreSQL
+                </span>
+              ) : (
+                <span className="badge badge-muted mt-1 text-[0.65rem]">
+                  Logo standard par défaut
+                </span>
+              )}
             </div>
             <div className="min-w-[220px] flex-1 space-y-3">
               <label className="btn btn-gold w-full cursor-pointer">
                 {logoBusy ? <Spinner className="h-4 w-4" /> : <Icon name="upload" className="h-4 w-4" />}
-                {logoBusy ? "Contrôle et installation…" : "Téléverser le logo original"}
+                {logoBusy ? "Enregistrement permanent..." : "Téléverser le logo original"}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
@@ -135,15 +158,32 @@ export function SettingsPanel({ initial }: { initial: ClientSettings }) {
                   }}
                 />
               </label>
-              <Field label="…ou chemin du fichier dans /public">
+
+              {settings.logoData ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost w-full text-xs"
+                  onClick={resetLogo}
+                  disabled={logoBusy}
+                >
+                  <Icon name="refresh" className="h-3.5 w-3.5" />
+                  Restaurer le logo officiel par défaut
+                </button>
+              ) : null}
+
+              <Field label="…ou chemin statique / URL externe">
                 <input
-                  className="input"
-                  value={settings.logoUrl}
+                  className="input text-xs"
+                  value={
+                    settings.logoUrl.startsWith("data:")
+                      ? "/api/branding/logo"
+                      : settings.logoUrl
+                  }
                   onChange={(event) => setSettings({ ...settings, logoUrl: event.target.value })}
-                  placeholder="/branding/vino-esvi-logo.png"
+                  placeholder="/branding/vino-esvi-logo.jpg ou https://..."
                 />
               </Field>
-              <button type="button" className="btn btn-ghost w-full" disabled={busy} onClick={() => void save()}>
+              <button type="button" className="btn btn-ghost w-full text-xs" disabled={busy} onClick={() => void save()}>
                 <Icon name="check" className="h-4 w-4" /> Enregistrer le chemin
               </button>
             </div>

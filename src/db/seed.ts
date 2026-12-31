@@ -3,6 +3,7 @@ import path from "path";
 import { count, eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  appSettings,
   campaigns,
   mediaAssets,
   recipientViews,
@@ -177,7 +178,14 @@ async function seed() {
     console.log(`[seed] ${VERSE_SEED.length} versets importés (Louis Segond 1910, domaine public)`);
   }
 
-  await saveSettings({});
+  const existingSettings = await db
+    .select({ key: appSettings.key })
+    .from(appSettings)
+    .where(eq(appSettings.key, "general"))
+    .limit(1);
+  if (existingSettings.length === 0) {
+    await saveSettings({});
+  }
 
   /* 3. Bibliothèque multimédia de démonstration ----------------------- */
   let photoAsset = null as Awaited<ReturnType<typeof storeBuffer>> | null;

@@ -87,6 +87,8 @@ export type ClientSettings = {
   ministryShortName: string;
   logoAssetId: string | null;
   logoUrl: string;
+  logoData?: string | null;
+  logoUpdatedAt?: string | null;
   defaultSenderName: string;
   defaultSignature: string;
   defaultDialCode: string;
