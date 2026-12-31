@@ -86,6 +86,8 @@ export const campaigns = pgTable(
       .default("Louis Segond 1910 (domaine public)"),
     whatsappTemplate: text("whatsapp_template").notNull().default(""),
     status: campaignStatusEnum("status").notNull().default("draft"),
+    timeZone: varchar("time_zone", { length: 80 }).notNull().default("Africa/Porto-Novo"),
+    hasEndExpiry: boolean("has_end_expiry").notNull().default(false), // True seulement si l'admin a expressément coché une expiration
     createdBy: uuid("created_by"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -113,8 +115,11 @@ export const mediaAssets = pgTable(
     sha256: varchar("sha256", { length: 64 }).notNull(),
     status: assetStatusEnum("status").notNull().default("validated"),
     controlReport: jsonb("control_report").$type<string[]>().notNull().default([]),
+    dataBase64: text("data_base64"), // Contenu binaire encodé en base64 pour persistance permanente dans PostgreSQL
+    url: text("url"), // URL d'accès direct ou permanent
     campaignId: uuid("campaign_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("media_kind_idx").on(table.kind)],
 );

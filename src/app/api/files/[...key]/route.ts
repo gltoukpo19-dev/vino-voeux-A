@@ -1,7 +1,7 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "fs";
 import path from "path";
 import { or, eq } from "drizzle-orm";
-import { UPLOAD_ROOT } from "@/lib/media";
+import { UPLOAD_ROOT, persistBuffer } from "@/lib/media";
 import { ensureSeed } from "@/db/seed";
 import { db } from "@/db";
 import { mediaAssets } from "@/db/schema";
@@ -26,6 +26,7 @@ const TYPES: Record<string, string> = {
   ".webp": "image/webp",
   ".gif": "image/gif",
   ".avif": "image/avif",
+  ".svg": "image/svg+xml",
   ".mp4": "video/mp4",
   ".m4v": "video/mp4",
   ".webm": "video/webm",
@@ -37,29 +38,65 @@ const TYPES: Record<string, string> = {
   ".ogg": "audio/ogg",
   ".oga": "audio/ogg",
   ".aac": "audio/aac",
+  ".flac": "audio/flac",
 };
 
-const FALLBACK_LOGO = path.join(process.cwd(), "public", "branding", "vino-esvi-logo.jpg");
+const FALLBACK_LOGO = path.join(process.cwd(), "public", "branding", "vino-esvi-logo.png");
+const FALLBACK_LOGO_JPG = path.join(process.cwd(), "public", "branding", "vino-esvi-logo.jpg");
 
 export async function GET(request: Request, ctx: { params: Promise<{ key?: string[] }> }) {
   await ensureSeed();
   const { key } = await ctx.params;
   const segments = (key ?? []).map(decodeURIComponent);
+  const rawKey = segments.join("/");
 
+  // 1. Chercher d'abord le fichier sur le disque local (cache rapide)
   let full: string | null = resolveKey(segments);
-  if (!full && segments.length === 1) {
-    const [asset] = await db
+
+  // 2. Si le fichier physique est introuvable sur le disque (ce qui arrive après redémarrage
+  //    ou fermeture du serveur/conteneur éphémère), on recherche l'enregistrement dans PostgreSQL
+  if (!full) {
+    const rows = await db
       .select()
       .from(mediaAssets)
-      .where(or(eq(mediaAssets.id, segments[0]), eq(mediaAssets.sha256, segments[0])))
+      .where(
+        or(
+          eq(mediaAssets.storageKey, rawKey),
+          eq(mediaAssets.id, segments[segments.length - 1] || ""),
+          eq(mediaAssets.sha256, segments[segments.length - 1] || ""),
+        ),
+      )
       .limit(1);
-    if (asset) full = resolveKey(asset.storageKey.split("/"));
-  }
 
-  // Repli de secours pour les logos :
-  // Si le fichier sur disque est introuvable (redémarrage de serveur éphémère / Vercel),
-  // on lit le logo stocké dans PostgreSQL pour éviter toute image brisée ou 404.
-  if (!full) {
+    const asset = rows[0];
+    if (asset) {
+      // Si le média est une URL externe (S3, Cloudinary, etc.)
+      if (asset.storageKey.startsWith("http://") || asset.storageKey.startsWith("https://")) {
+        return Response.redirect(asset.storageKey, 302);
+      }
+
+      // Si le contenu binaire est sauvegardé en base de données PostgreSQL dans dataBase64
+      if (asset.dataBase64) {
+        const buffer = Buffer.from(asset.dataBase64, "base64");
+        // Tentative de réécriture sur disque pour auto-restauration
+        try {
+          persistBuffer(buffer, asset.storageKey);
+        } catch {
+          /* silencieux */
+        }
+        return new Response(buffer, {
+          status: 200,
+          headers: {
+            "content-type": asset.mimeType || "application/octet-stream",
+            "content-length": String(buffer.length),
+            "cache-control": "public, max-age=31536000, immutable",
+            "accept-ranges": "bytes",
+          },
+        });
+      }
+    }
+
+    // Repli de secours pour les logos du ministère :
     const isLogo = segments.some((s) => s.toLowerCase().includes("logo"));
     if (isLogo) {
       const settings = await getSettings();
@@ -83,6 +120,17 @@ export async function GET(request: Request, ctx: { params: Promise<{ key?: strin
         return new Response(buf, {
           status: 200,
           headers: {
+            "content-type": "image/png",
+            "content-length": String(buf.length),
+            "cache-control": "public, max-age=86400",
+          },
+        });
+      }
+      if (existsSync(FALLBACK_LOGO_JPG)) {
+        const buf = readFileSync(FALLBACK_LOGO_JPG);
+        return new Response(buf, {
+          status: 200,
+          headers: {
             "content-type": "image/jpeg",
             "content-length": String(buf.length),
             "cache-control": "public, max-age=86400",
@@ -90,9 +138,11 @@ export async function GET(request: Request, ctx: { params: Promise<{ key?: strin
         });
       }
     }
+
     return new Response("Fichier introuvable", { status: 404 });
   }
 
+  // 3. Fichier présent sur le disque : lecture et diffusion avec support Range (audio/vidéo)
   const stat = statSync(/* turbopackIgnore: true */ full);
   const type = TYPES[path.extname(full).toLowerCase()] ?? "application/octet-stream";
   const range = request.headers.get("range");

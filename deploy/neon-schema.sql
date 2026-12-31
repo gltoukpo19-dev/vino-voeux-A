@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS "campaigns" (
 	"verse_translation" varchar(120) DEFAULT 'Louis Segond 1910 (domaine public)' NOT NULL,
 	"whatsapp_template" text DEFAULT '' NOT NULL,
 	"status" "campaign_status" DEFAULT 'draft' NOT NULL,
+	"time_zone" varchar(80) DEFAULT 'Africa/Porto-Novo' NOT NULL,
+	"has_end_expiry" boolean DEFAULT false NOT NULL,
 	"created_by" uuid,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
@@ -76,8 +78,11 @@ CREATE TABLE IF NOT EXISTS "media_assets" (
 	"sha256" varchar(64) NOT NULL,
 	"status" "asset_status" DEFAULT 'validated' NOT NULL,
 	"control_report" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"data_base64" text,
+	"url" text,
 	"campaign_id" uuid,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 
 -- 6. Banque de versets bibliques

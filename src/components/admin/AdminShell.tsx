@@ -86,7 +86,14 @@ export function AdminShell({
       >
         <div className="flex items-center gap-3 border-b border-gold-400/12 px-5 py-5">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={logoUrl} alt="Logo du ministère" className="h-11 w-11 rounded-full object-cover gold-ring" />
+          <img
+            src={logoUrl}
+            alt="Logo officiel du ministère"
+            width={44}
+            height={44}
+            loading="eager"
+            className="h-11 w-11 rounded-full object-contain aspect-square gold-ring bg-night-950"
+          />
           <div className="min-w-0">
             <p className="serif text-lg font-semibold leading-tight text-cream">VINO Vœux</p>
             <p className="truncate text-[0.68rem] uppercase tracking-[0.18em] text-gold-300/70">{ministryShortName}</p>

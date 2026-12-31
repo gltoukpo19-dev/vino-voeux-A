@@ -5,7 +5,8 @@ import { getSettings } from "@/lib/settings";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const FALLBACK_PATH = path.join(process.cwd(), "public", "branding", "vino-esvi-logo.jpg");
+const FALLBACK_PNG = path.join(process.cwd(), "public", "branding", "vino-esvi-logo.png");
+const FALLBACK_JPG = path.join(process.cwd(), "public", "branding", "vino-esvi-logo.jpg");
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -66,9 +67,21 @@ export async function GET(request: Request) {
     }
   }
 
-  // 4. Logo par défaut du ministère (garantit qu'il n'y aura jamais d'erreur 404)
-  if (existsSync(FALLBACK_PATH)) {
-    const buf = readFileSync(FALLBACK_PATH);
+  // 4. Logo original officiel du ministère (garantit qu'il n'y aura jamais d'erreur 404)
+  if (existsSync(FALLBACK_PNG)) {
+    const buf = readFileSync(FALLBACK_PNG);
+    return new Response(buf, {
+      status: 200,
+      headers: {
+        "content-type": "image/png",
+        "content-length": String(buf.length),
+        "cache-control": "public, max-age=31536000, immutable",
+      },
+    });
+  }
+
+  if (existsSync(FALLBACK_JPG)) {
+    const buf = readFileSync(FALLBACK_JPG);
     return new Response(buf, {
       status: 200,
       headers: {

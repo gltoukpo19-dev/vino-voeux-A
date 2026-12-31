@@ -78,6 +78,10 @@ export function formatDateTime(value: Date | string | null | undefined): string 
   });
 }
 
+/**
+ * Convertit une valeur Date/ISO en chaîne compatible avec <input type="datetime-local" />
+ * en préservant scrupuleusement l'heure locale de l'appareil de l'utilisateur.
+ */
 export function toInputDateTime(value: Date | string | null | undefined): string {
   if (!value) return "";
   const d = typeof value === "string" ? new Date(value) : value;
@@ -88,10 +92,52 @@ export function toInputDateTime(value: Date | string | null | undefined): string
   )}`;
 }
 
+/**
+ * Convertit la chaîne d'un champ <input type="datetime-local" /> en chaîne ISO
+ * en se basant explicitement sur l'heure locale de l'utilisateur (évite la désynchronisation
+ * avec le serveur Node.js / UTC).
+ */
+export function clientDateTimeToIso(value: string | null | undefined): string | null {
+  if (!value || !value.trim()) return null;
+  const trimmed = value.trim();
+  // Format datetime-local classique : YYYY-MM-DDTHH:mm ou YYYY-MM-DDTHH:mm:ss
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(trimmed);
+  if (!match) {
+    const d = new Date(trimmed);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  }
+  const [, y, m, day, h, min, s] = match;
+  // Date construite dans le fuseau local du navigateur
+  const localDate = new Date(
+    Number(y),
+    Number(m) - 1,
+    Number(day),
+    Number(h),
+    Number(min),
+    s ? Number(s) : 0,
+  );
+  return Number.isNaN(localDate.getTime()) ? null : localDate.toISOString();
+}
+
+/**
+ * Parse côté serveur une date reçue du client. Si une chaîne ISO complète est reçue,
+ * elle est directement parsée. Si une chaîne brute datetime-local est reçue sans fuseau,
+ * elle est parsée de façon robuste.
+ */
 export function parseInputDateTime(value: string | null | undefined): Date | null {
-  if (!value) return null;
-  const d = new Date(value);
+  if (!value || !value.trim()) return null;
+  const trimmed = value.trim();
+  const d = new Date(trimmed);
   return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** Récupère le nom du fuseau horaire de l'utilisateur (ex. "Africa/Porto-Novo", "Europe/Paris"). */
+export function getUserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "Africa/Porto-Novo";
+  } catch {
+    return "Africa/Porto-Novo";
+  }
 }
 
 export const SHARE_STATUS_LABEL: Record<string, string> = {

@@ -117,12 +117,26 @@ function campaignValues(payload: Record<string, unknown>, existing?: typeof camp
   const mediaMode = str(payload.mediaMode ?? existing?.mediaMode ?? "photo");
   if (!["photo", "video", "both"].includes(mediaMode)) errors.push("Mode média invalide.");
 
+  const hasEndExpiry =
+    payload.hasEndExpiry !== undefined
+      ? Boolean(payload.hasEndExpiry)
+      : existing?.hasEndExpiry ?? false;
+
+  const timeZone = str(payload.timeZone ?? existing?.timeZone ?? "Africa/Porto-Novo").trim();
+
   const startDate =
     payload.startDate !== undefined
       ? parseInputDateTime(str(payload.startDate))
       : existing?.startDate ?? null;
+
+  // La date de fin n'est prise en compte que si l'administrateur a explicitement activé hasEndExpiry
   const endDate =
-    payload.endDate !== undefined ? parseInputDateTime(str(payload.endDate)) : existing?.endDate ?? null;
+    hasEndExpiry && payload.endDate !== undefined
+      ? parseInputDateTime(str(payload.endDate))
+      : hasEndExpiry
+        ? existing?.endDate ?? null
+        : null;
+
   if (startDate && endDate && endDate <= startDate) {
     errors.push("La date d'expiration doit être postérieure à la date de début.");
   }
@@ -135,6 +149,8 @@ function campaignValues(payload: Record<string, unknown>, existing?: typeof camp
     defaultMessage: defaultMessage.trim(),
     startDate,
     endDate,
+    timeZone,
+    hasEndExpiry,
     themes: cleanThemes,
     mediaMode: mediaMode as "photo" | "video" | "both",
     photoAssetId:
@@ -337,22 +353,17 @@ async function handleUpload(request: Request, allowed: MediaKind[]) {
   }
 
   const storageKey = buildStorageKey(kind, file.name, buffer);
+  // 1. Tente de persister sur le disque local comme cache rapide
   try {
     persistBuffer(buffer, storageKey);
-  } catch (error) {
-    if (isReadOnlyStorageError(error)) {
-      return json(
-        {
-          error: "Enregistrement du fichier impossible sur cet hébergement.",
-          hint: READ_ONLY_STORAGE_HINT,
-          report: [...control.report, READ_ONLY_STORAGE_HINT],
-          status: "rejected",
-        },
-        507,
-      );
-    }
-    throw error;
+  } catch {
+    // Si le disque est en lecture seule (Vercel) ou indisponible,
+    // on ne bloque pas : la sauvegarde permanente se fait dans PostgreSQL juste en dessous !
   }
+
+  // 2. Persistance permanente garantie dans PostgreSQL (Neon/local) via base64 :
+  // Même après redémarrage, mise à jour ou extinction, le fichier sera toujours restauré !
+  const dataBase64 = buffer.toString("base64");
 
   const [row] = await db
     .insert(mediaAssets)
@@ -364,8 +375,12 @@ async function handleUpload(request: Request, allowed: MediaKind[]) {
       mimeType: file.type || "application/octet-stream",
       bytes: buffer.length,
       sha256: sha256(buffer),
+      dataBase64,
       status: "validated",
-      controlReport: control.report,
+      controlReport: [
+        ...control.report,
+        "Sauvegarde permanente garantie dans la base de données PostgreSQL (ne disparaît jamais après redémarrage).",
+      ],
       campaignId: str(form.get("campaignId")) || null,
     })
     .returning();
@@ -983,6 +998,96 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
         await db.delete(mediaAssets).where(eq(mediaAssets.id, id));
         return json({ ok: true, detached: linked.length });
       }
+    }
+
+    // Remplacer un fichier média existant (conserve l'ID et les liaisons aux campagnes)
+    if (seg[0] === "media" && seg[1] && seg[2] === "replace" && method === "POST") {
+      const id = seg[1];
+      const [existing] = await db.select().from(mediaAssets).where(eq(mediaAssets.id, id)).limit(1);
+      if (!existing) return fail("Média introuvable.", 404);
+
+      const contentType = request.headers.get("content-type") || "";
+      if (contentType.includes("application/json")) {
+        const payload = await body(request);
+        const url = str(payload.url).trim();
+        if (!url) return fail("URL obligatoire.");
+        const title = str(payload.title).trim() || existing.title;
+        const [row] = await db
+          .update(mediaAssets)
+          .set({
+            title,
+            storageKey: url,
+            url,
+            dataBase64: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(mediaAssets.id, id))
+          .returning();
+        return json({ asset: row ? { ...row, url: assetUrl(row) } : null });
+      }
+
+      let form: FormData;
+      try {
+        form = await request.formData();
+      } catch {
+        return fail("multipart/form-data attendu.", 400);
+      }
+      const file = form.get("file");
+      if (!(file instanceof File)) return fail("Aucun fichier reçu.");
+
+      const buffer = Buffer.from(await file.arrayBuffer());
+      const control = controlFile(buffer, file.name, file.type || "application/octet-stream", existing.kind);
+      if (!control.ok) {
+        return json({ error: "Contrôle du fichier échoué.", report: control.report }, 422);
+      }
+
+      const storageKey = buildStorageKey(existing.kind, file.name, buffer);
+      try {
+        persistBuffer(buffer, storageKey);
+      } catch {
+        /* silencieux */
+      }
+      const dataBase64 = buffer.toString("base64");
+      const title = str(form.get("title")).trim() || existing.title;
+
+      const [row] = await db
+        .update(mediaAssets)
+        .set({
+          title,
+          originalName: file.name,
+          storageKey,
+          mimeType: file.type || "application/octet-stream",
+          bytes: buffer.length,
+          sha256: sha256(buffer),
+          dataBase64,
+          controlReport: control.report,
+          updatedAt: new Date(),
+        })
+        .where(eq(mediaAssets.id, id))
+        .returning();
+
+      return json({ asset: row ? { ...row, url: assetUrl(row) } : null });
+    }
+
+    // Associer directement un média à une campagne
+    if (seg[0] === "media" && seg[1] && seg[2] === "attach" && method === "POST") {
+      const id = seg[1];
+      const payload = await body(request);
+      const campaignId = str(payload.campaignId);
+      const role = str(payload.role) as "photo" | "video" | "audio" | "logo";
+      if (!campaignId) return fail("Campagne cible obligatoire.");
+      const [campaign] = await db.select().from(campaigns).where(eq(campaigns.id, campaignId)).limit(1);
+      if (!campaign) return fail("Campagne introuvable.", 404);
+
+      const updateData: Partial<typeof campaigns.$inferSelect> = { updatedAt: new Date() };
+      if (role === "photo") updateData.photoAssetId = id;
+      else if (role === "video") updateData.videoAssetId = id;
+      else if (role === "audio") updateData.audioAssetId = id;
+      else if (role === "logo") updateData.logoAssetId = id;
+      else updateData.photoAssetId = id;
+
+      await db.update(campaigns).set(updateData).where(eq(campaigns.id, campaignId));
+      return json({ ok: true, campaignId, role });
     }
 
     /* ---------------- Banque de versets ---------------- */

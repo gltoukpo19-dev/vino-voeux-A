@@ -21,6 +21,8 @@ export type ClientCampaign = {
   verseTranslation: string;
   whatsappTemplate: string;
   status: "draft" | "active" | "closed";
+  timeZone?: string;
+  hasEndExpiry?: boolean;
   createdAt: string;
   updatedAt: string;
 };

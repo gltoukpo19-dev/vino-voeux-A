@@ -15,6 +15,8 @@ import {
   formatDate,
   parseInputDateTime,
   toInputDateTime,
+  clientDateTimeToIso,
+  getUserTimeZone,
 } from "@/lib/utils";
 
 const STEPS = [
@@ -32,6 +34,8 @@ type FormState = {
   signature: string;
   startDate: string;
   endDate: string;
+  hasEndExpiry: boolean; // Si faux : lien illimité sans expiration
+  timeZone: string;
   defaultMessage: string;
   whatsappTemplate: string;
   mediaMode: "photo" | "video" | "both";
@@ -54,6 +58,8 @@ const EMPTY: FormState = {
   signature: "",
   startDate: "",
   endDate: "",
+  hasEndExpiry: false, // Par défaut : liens permanents, aucune expiration prématurée
+  timeZone: "Africa/Porto-Novo",
   defaultMessage: "",
   whatsappTemplate: DEFAULT_WHATSAPP_TEMPLATE,
   mediaMode: "photo",
@@ -84,10 +90,13 @@ export function CampaignWizard({
   const [assets, setAssets] = useState<ClientAsset[]>([]);
   const [verseCounts, setVerseCounts] = useState<Record<string, number>>({});
   const [form, setForm] = useState<FormState>(() => {
+    const tz = getUserTimeZone();
     if (campaign) {
       return {
         ...EMPTY,
         ...campaign,
+        timeZone: campaign.timeZone || tz,
+        hasEndExpiry: campaign.hasEndExpiry ?? Boolean(campaign.endDate),
         startDate: toInputDateTime(campaign.startDate),
         endDate: toInputDateTime(campaign.endDate),
         photoAssetId: campaign.photoAssetId ?? "",
@@ -98,6 +107,7 @@ export function CampaignWizard({
     }
     return {
       ...EMPTY,
+      timeZone: tz,
       senderName: defaults?.senderName ?? "",
       signature: defaults?.signature ?? "",
       name: `Vœux ${new Date().getFullYear() + 1} — VINO-ESVI`,
@@ -146,8 +156,12 @@ export function CampaignWizard({
     if (form.name.trim().length < 3) list.name = "Nom de campagne obligatoire (3 caractères minimum).";
     if (words > MAX_MESSAGE_WORDS) list.message = `Message de ${words} mots : la limite est de ${MAX_MESSAGE_WORDS} mots.`;
     const start = parseInputDateTime(form.startDate);
-    const end = parseInputDateTime(form.endDate);
-    if (start && end && end <= start) list.endDate = "La date d'expiration doit être postérieure à la date de début.";
+    const end = form.hasEndExpiry ? parseInputDateTime(form.endDate) : null;
+    if (form.hasEndExpiry && !form.endDate) {
+      list.endDate = "Veuillez renseigner la date et l'heure d'expiration, ou désactivez l'expiration.";
+    } else if (start && end && end <= start) {
+      list.endDate = "La date d'expiration doit être postérieure à la date de début.";
+    }
     if (form.mediaMode !== "video" && !form.photoAssetId) list.photo = "Sélectionnez une photographie (ou passez en mode vidéo seule).";
     if (form.mediaMode !== "photo" && !form.videoAssetId) list.video = "Sélectionnez une vidéo (ou passez en mode photo seule).";
     if (form.autoVerse && form.themes.length === 0) list.themes = "Choisissez au moins un thème biblique.";
@@ -213,10 +227,13 @@ export function CampaignWizard({
     }
     setSaving(true);
     try {
+      const tz = getUserTimeZone();
       const payload = {
         ...form,
-        startDate: form.startDate || null,
-        endDate: form.endDate || null,
+        timeZone: tz,
+        hasEndExpiry: form.hasEndExpiry,
+        startDate: form.startDate ? clientDateTimeToIso(form.startDate) : null,
+        endDate: form.hasEndExpiry && form.endDate ? clientDateTimeToIso(form.endDate) : null,
         photoAssetId: form.photoAssetId || null,
         videoAssetId: form.videoAssetId || null,
         audioAssetId: form.audioAssetId || null,
@@ -312,15 +329,68 @@ export function CampaignWizard({
               <Field label="Signature personnalisée" hint="Affichée sous le nom de l'expéditeur sur la carte.">
                 <input className="input" value={form.signature} onChange={(event) => set("signature", event.target.value)} placeholder="Ministère VINO-ESVI — Vie Nouvelle Espérance Vivante" />
               </Field>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Date de début">
-                  <input className="input" type="datetime-local" value={form.startDate} onChange={(event) => set("startDate", event.target.value)} />
-                </Field>
-                <Field label="Date de fin / expiration des liens" error={errors.endDate} hint="Après cette date, la carte affiche un message d'expiration.">
-                  <input className="input" type="datetime-local" value={form.endDate} onChange={(event) => set("endDate", event.target.value)} />
-                </Field>
+              <div className="rounded-xl border border-gold-400/25 bg-gold-400/5 p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-gold-200">
+                    Programmation & Fuseau horaire
+                  </p>
+                  <span className="badge badge-gold text-[0.68rem]">
+                    Fuseau détecté : {form.timeZone}
+                  </span>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field
+                    label="Date et heure d'activation de la campagne"
+                    hint="L'heure programmée reste strictement identique après enregistrement, sans décalage automatique."
+                  >
+                    <input
+                      className="input text-xs"
+                      type="datetime-local"
+                      value={form.startDate}
+                      onChange={(event) => set("startDate", event.target.value)}
+                    />
+                  </Field>
+
+                  <div>
+                    <label className="flex items-center gap-2 cursor-pointer mb-2">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-gold-400 rounded cursor-pointer"
+                        checked={form.hasEndExpiry}
+                        onChange={(e) => set("hasEndExpiry", e.target.checked)}
+                      />
+                      <span className="text-xs font-semibold text-cream">
+                        Programmer une date d&apos;expiration des liens
+                      </span>
+                    </label>
+
+                    {form.hasEndExpiry ? (
+                      <Field
+                        label="Date et heure d'expiration"
+                        error={errors.endDate}
+                        hint="Après cette échéance, le lien affichera le message d'expiration."
+                      >
+                        <input
+                          className="input text-xs"
+                          type="datetime-local"
+                          value={form.endDate}
+                          onChange={(event) => set("endDate", event.target.value)}
+                        />
+                      </Field>
+                    ) : (
+                      <p className="rounded-lg bg-black/30 p-2.5 text-[0.72rem] leading-relaxed text-emerald-200 border border-emerald-400/20">
+                        ✓ <strong>Aucune expiration :</strong> Vos liens restent valides en permanence, sur tous les téléphones (Android, iPhone) et ordinateurs, sans risque de fermeture injustifiée.
+                      </p>
+                    )}
+                  </div>
+                </div>
               </div>
-              <Field label="Statut de la campagne">
+
+              <Field
+                label="Statut de la campagne"
+                hint="Une campagne « Active » est accessible immédiatement par tous les destinataires possédant leur lien."
+              >
                 <div className="flex flex-wrap gap-2">
                   {(["draft", "active", "closed"] as const).map((status) => (
                     <button
@@ -329,7 +399,7 @@ export function CampaignWizard({
                       onClick={() => set("status", status)}
                       className={cn("btn btn-sm", form.status === status ? "btn-gold" : "btn-ghost")}
                     >
-                      {status === "draft" ? "Brouillon" : status === "active" ? "Active" : "Clôturée"}
+                      {status === "draft" ? "Brouillon" : status === "active" ? "Active (ouverte à tous)" : "Clôturée (liens fermés)"}
                     </button>
                   ))}
                 </div>

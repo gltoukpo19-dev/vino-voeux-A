@@ -16,6 +16,7 @@ import { getSettings } from "@/lib/settings";
 
 export function assetUrl(asset: MediaAsset | null | undefined): string | null {
   if (!asset) return null;
+  if (asset.url) return asset.url;
   return fileUrl(asset.storageKey);
 }
 
@@ -145,8 +146,15 @@ export type CardPayload = {
 };
 
 export async function getCardByToken(token: string): Promise<CardPayload | null> {
-  const [recipient] = await db.select().from(recipients).where(eq(recipients.token, token)).limit(1);
+  // Nettoyage robuste du jeton pour tolérer la ponctuation de fin ajoutée par WhatsApp / SMS / Facebook
+  const cleanToken = (token || "").trim().replace(/[./,\s)]+$/, "");
+  const [recipient] = await db
+    .select()
+    .from(recipients)
+    .where(or(eq(recipients.token, cleanToken), ilike(recipients.token, cleanToken)))
+    .limit(1);
   if (!recipient) return null;
+
   const [campaign] = await db
     .select()
     .from(campaigns)
@@ -172,8 +180,26 @@ export async function getCardByToken(token: string): Promise<CardPayload | null>
 
   const now = new Date();
   let state: CardPayload["state"] = "ok";
-  if (campaign.startDate && now < campaign.startDate) state = "not_started";
-  if (campaign.endDate && now > campaign.endDate) state = "expired";
+
+  // Règle de validité des liens :
+  // 1. Si la campagne est explicitement clôturée par l'administrateur
+  if (campaign.status === "closed") {
+    state = "expired";
+  } else {
+    // 2. Date de début : ne bloque que si la date est strictement dans le futur (marge de 60s pour l'horloge)
+    if (campaign.startDate && now.getTime() < campaign.startDate.getTime() - 60_000) {
+      state = "not_started";
+    }
+
+    // 3. Date d'expiration : N'EXPIRE QUE SI l'administrateur a expressément activé hasEndExpiry
+    //    ET que la date de fin est strictement dépassée.
+    //    Si hasEndExpiry est désactivé (défaut), le lien reste valide en permanence sans expiration injustifiée.
+    if (campaign.hasEndExpiry && campaign.endDate) {
+      if (now.getTime() > campaign.endDate.getTime()) {
+        state = "expired";
+      }
+    }
+  }
 
   return {
     state,

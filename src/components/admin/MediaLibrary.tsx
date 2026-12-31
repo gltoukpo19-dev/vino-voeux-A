@@ -72,8 +72,15 @@ function humanSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} Mo`;
 }
 
-export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAsset[] }) {
+export function MediaLibrary({
+  initialAssets = [],
+  campaigns = [],
+}: {
+  initialAssets?: ClientAsset[];
+  campaigns?: Array<{ id: string; name: string; year: number }>;
+}) {
   const [assets, setAssets] = useState<ClientAsset[]>(initialAssets);
+  const [campaignsList, setCampaignsList] = useState(campaigns);
   const [kind, setKind] = useState("all");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
@@ -94,7 +101,7 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
   const [manualTitle, setManualTitle] = useState("");
   const [savingManual, setSavingManual] = useState(false);
 
-  // Modals
+  // Modals & Actions avancées
   const [report, setReport] = useState<{
     title: string;
     lines: string[];
@@ -103,8 +110,21 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
     suggestedTitle?: string;
   } | null>(null);
   const [preview, setPreview] = useState<ClientAsset | null>(null);
+  const [replacingAsset, setReplacingAsset] = useState<ClientAsset | null>(null);
+  const [replaceFile, setReplaceFile] = useState<File | null>(null);
+  const [replaceUrl, setReplaceUrl] = useState("");
+  const [replaceBusy, setReplaceBusy] = useState(false);
+
+  const [attachingAsset, setAttachingAsset] = useState<ClientAsset | null>(null);
+  const [attachCampaignId, setAttachCampaignId] = useState("");
+  const [attachRole, setAttachRole] = useState<"photo" | "video" | "audio" | "logo">("photo");
+  const [attachBusy, setAttachBusy] = useState(false);
+
+  const [deletingAsset, setDeletingAsset] = useState<ClientAsset | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
   const { notify, element } = useToast();
 
   const load = useCallback(async () => {
@@ -217,16 +237,86 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
   };
 
   /* ------------------------------------------------------------------ */
-  /*  Actions sur les cartes médias                                     */
+  /*  Actions sur les cartes médias : Remplacement, Association, Suppr  */
   /* ------------------------------------------------------------------ */
-  const remove = async (asset: ClientAsset) => {
-    if (!window.confirm(`Supprimer « ${asset.title} » de la bibliothèque ?`)) return;
+  const confirmDelete = async () => {
+    if (!deletingAsset) return;
+    setDeleteBusy(true);
     try {
-      await api.del(`/api/media/${asset.id}`);
-      setAssets((prev) => prev.filter((row) => row.id !== asset.id));
-      notify("Média supprimé (détaché des campagnes associées)");
+      await api.del(`/api/media/${deletingAsset.id}`);
+      setAssets((prev) => prev.filter((row) => row.id !== deletingAsset.id));
+      notify(`« ${deletingAsset.title} » supprimé définitivement`);
+      setDeletingAsset(null);
     } catch (err) {
-      notify(err instanceof Error ? err.message : "Erreur", "error");
+      notify(err instanceof Error ? err.message : "Erreur de suppression", "error");
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const submitReplace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!replacingAsset) return;
+    setReplaceBusy(true);
+
+    try {
+      if (replaceFile) {
+        const form = new FormData();
+        form.set("file", replaceFile);
+        form.set("title", replacingAsset.title);
+        const res = await api.post<{ asset: ClientAsset }>(
+          `/api/media/${replacingAsset.id}/replace`,
+          form,
+        );
+        if (res.asset) {
+          setAssets((prev) => prev.map((a) => (a.id === replacingAsset.id ? res.asset : a)));
+          notify(`Fichier de « ${replacingAsset.title} » remplacé avec succès`);
+        }
+      } else if (replaceUrl.trim()) {
+        const res = await api.post<{ asset: ClientAsset }>(
+          `/api/media/${replacingAsset.id}/replace`,
+          { url: replaceUrl.trim(), title: replacingAsset.title },
+        );
+        if (res.asset) {
+          setAssets((prev) => prev.map((a) => (a.id === replacingAsset.id ? res.asset : a)));
+          notify(`Lien de « ${replacingAsset.title} » remplacé avec succès`);
+        }
+      } else {
+        notify("Veuillez sélectionner un nouveau fichier ou saisir une URL", "error");
+        setReplaceBusy(false);
+        return;
+      }
+      setReplacingAsset(null);
+      setReplaceFile(null);
+      setReplaceUrl("");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erreur lors du remplacement", "error");
+    } finally {
+      setReplaceBusy(false);
+    }
+  };
+
+  const submitAttach = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!attachingAsset || !attachCampaignId) {
+      notify("Veuillez sélectionner une campagne cible", "error");
+      return;
+    }
+    setAttachBusy(true);
+    try {
+      await api.post(`/api/media/${attachingAsset.id}/attach`, {
+        campaignId: attachCampaignId,
+        role: attachRole,
+      });
+      const camp = campaignsList.find((c) => c.id === attachCampaignId);
+      notify(
+        `« ${attachingAsset.title} » associé avec succès à la campagne « ${camp?.name ?? "sélectionnée"} »`,
+      );
+      setAttachingAsset(null);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erreur lors de l'association", "error");
+    } finally {
+      setAttachBusy(false);
     }
   };
 
@@ -729,17 +819,55 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
                     <span className="badge badge-muted text-[0.65rem]">.{asset.originalName.split(".").pop()}</span>
                   </div>
 
-                  {/* Boutons d'action */}
+                  {/* Boutons d'action complets */}
                   <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-4">
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm text-xs !px-2"
                       onClick={() => setPreview(asset)}
-                      title="Voir les détails et le rapport de contrôle"
+                      title="Prévisualiser ce média en grand format"
                     >
-                      <Icon name="info" className="h-3.5 w-3.5" />
-                      <span>Détails</span>
+                      <Icon name="eye" className="h-3.5 w-3.5" />
+                      <span>Aperçu</span>
                     </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-outline-gold btn-sm text-xs !px-2"
+                      onClick={() => {
+                        setReplacingAsset(asset);
+                        setReplaceFile(null);
+                        setReplaceUrl("");
+                      }}
+                      title="Remplacer ce fichier par un nouveau (conserve la liaison aux campagnes)"
+                    >
+                      <Icon name="refresh" className="h-3.5 w-3.5" />
+                      <span>Remplacer</span>
+                    </button>
+
+                    {campaignsList.length > 0 ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm text-xs !px-2"
+                        onClick={() => {
+                          setAttachingAsset(asset);
+                          setAttachCampaignId(campaignsList[0]?.id ?? "");
+                          setAttachRole(
+                            asset.kind === "video"
+                              ? "video"
+                              : asset.kind === "audio"
+                                ? "audio"
+                                : asset.kind === "logo"
+                                  ? "logo"
+                                  : "photo",
+                          );
+                        }}
+                        title="Associer directement ce média à une campagne"
+                      >
+                        <Icon name="campaign" className="h-3.5 w-3.5" />
+                        <span>Associer</span>
+                      </button>
+                    ) : null}
 
                     <button
                       type="button"
@@ -767,8 +895,8 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
                     <button
                       type="button"
                       className="btn btn-danger btn-sm text-xs ml-auto !px-2"
-                      onClick={() => void remove(asset)}
-                      title="Supprimer ce média"
+                      onClick={() => setDeletingAsset(asset)}
+                      title="Supprimer définitivement ce média (confirmation obligatoire)"
                     >
                       <Icon name="trash" className="h-3.5 w-3.5" />
                     </button>
@@ -780,12 +908,32 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
         </div>
       )}
 
-      {/* Modal Détails Média */}
-      <Modal open={Boolean(preview)} onClose={() => setPreview(null)} title={`Détail — ${preview?.title ?? ""}`}>
+      {/* Modal Prévisualisation & Détails Média */}
+      <Modal open={Boolean(preview)} onClose={() => setPreview(null)} title={`Aperçu — ${preview?.title ?? ""}`}>
         {preview ? (
           <div className="space-y-4">
+            {/* Rendu plein format selon le type de média */}
+            <div className="overflow-hidden rounded-2xl border border-gold-400/25 bg-night-950 p-2 text-center">
+              {preview.kind === "image" || preview.kind === "logo" ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={preview.url}
+                  alt={preview.title}
+                  className="mx-auto max-h-[340px] w-auto rounded-xl object-contain shadow-2xl"
+                />
+              ) : preview.kind === "video" ? (
+                <video src={preview.url} controls autoPlay className="mx-auto max-h-[340px] w-full rounded-xl" />
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-3 py-8 text-gold-300">
+                  <Icon name="music" className="h-12 w-12" />
+                  <p className="serif text-lg font-semibold text-cream">{preview.title}</p>
+                  <audio src={preview.url} controls className="w-full max-w-md" autoPlay />
+                </div>
+              )}
+            </div>
+
             <div className="panel-soft p-4">
-              <p className="label">Rapport de contrôle</p>
+              <p className="label">Rapport de contrôle & persistance</p>
               <ul className="space-y-1.5 text-xs text-cream/80">
                 {preview.controlReport.map((line, idx) => (
                   <li key={idx} className="flex items-start gap-2">
@@ -798,12 +946,12 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
 
             <dl className="grid grid-cols-2 gap-2 text-xs">
               {[
-                ["Type", preview.kind],
+                ["Catégorie", preview.kind.toUpperCase()],
                 ["Format MIME", preview.mimeType],
-                ["Taille", humanSize(preview.bytes)],
+                ["Poids", humanSize(preview.bytes)],
                 ["Empreinte SHA-256", preview.sha256.slice(0, 16) + "…"],
-                ["Nom d'origine", preview.originalName],
-                ["Clé / URL de stockage", preview.storageKey],
+                ["Fichier d'origine", preview.originalName],
+                ["Stockage", preview.storageKey.startsWith("http") ? "URL externe" : "PostgreSQL + Disque"],
               ].map(([lbl, val]) => (
                 <div key={lbl} className="panel-soft px-3 py-2">
                   <dt className="text-cream/45">{lbl}</dt>
@@ -813,12 +961,223 @@ export function MediaLibrary({ initialAssets = [] }: { initialAssets?: ClientAss
             </dl>
 
             <div className="flex flex-wrap justify-end gap-2 pt-2">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleCopyUrl(preview.url)}>
-                <Icon name="link" className="h-4 w-4" /> Copier l&apos;URL
+              <button
+                type="button"
+                className="btn btn-outline-gold btn-sm text-xs"
+                onClick={() => {
+                  setReplacingAsset(preview);
+                  setPreview(null);
+                  setReplaceFile(null);
+                  setReplaceUrl("");
+                }}
+              >
+                <Icon name="refresh" className="h-3.5 w-3.5" /> Remplacer ce fichier
               </button>
-              <a href={preview.url} target="_blank" rel="noreferrer" className="btn btn-gold btn-sm">
-                <Icon name="external" className="h-4 w-4" /> Ouvrir le fichier
+              <button type="button" className="btn btn-ghost btn-sm text-xs" onClick={() => void handleCopyUrl(preview.url)}>
+                <Icon name="link" className="h-3.5 w-3.5" /> Copier l&apos;URL
+              </button>
+              <a href={preview.url} target="_blank" rel="noreferrer" className="btn btn-gold btn-sm text-xs">
+                <Icon name="external" className="h-3.5 w-3.5" /> Ouvrir dans un onglet
               </a>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+
+      {/* Modal 1 : Remplacer un fichier existant */}
+      <Modal
+        open={Boolean(replacingAsset)}
+        onClose={() => {
+          setReplacingAsset(null);
+          setReplaceFile(null);
+          setReplaceUrl("");
+        }}
+        title={`Remplacer le fichier — ${replacingAsset?.title ?? ""}`}
+      >
+        {replacingAsset ? (
+          <form onSubmit={submitReplace} className="space-y-4">
+            <div className="rounded-xl border border-gold-400/25 bg-gold-400/5 p-3.5 text-xs text-cream/80">
+              <p className="font-semibold text-gold-200 mb-1">
+                ✓ Liaison aux campagnes préservée
+              </p>
+              <p>
+                L&apos;identifiant de ce média est conservé. Toutes les campagnes qui l&apos;utilisent
+                afficheront automatiquement la nouvelle version sans aucune modification de votre part.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <span className="label">Option A : Téléverser un nouveau fichier</span>
+                <label className="btn btn-ghost w-full cursor-pointer justify-start text-xs">
+                  <Icon name="upload" className="h-4 w-4 text-gold-300 mr-1" />
+                  {replaceFile ? replaceFile.name : "Choisir un nouveau fichier sur votre appareil..."}
+                  <input
+                    ref={replaceFileInputRef}
+                    type="file"
+                    className="hidden"
+                    accept={KIND_DETAILS[replacingAsset.kind].accept}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) {
+                        setReplaceFile(f);
+                        setReplaceUrl("");
+                      }
+                    }}
+                  />
+                </label>
+                {replaceFile ? (
+                  <p className="mt-1 text-[0.7rem] text-emerald-300">
+                    Fichier sélectionné : {replaceFile.name} ({humanSize(replaceFile.size)})
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="relative my-2 text-center text-xs text-cream/40">
+                <span className="bg-night-900 px-2">OU</span>
+              </div>
+
+              <div>
+                <Field
+                  label="Option B : Saisir une nouvelle URL web (contourne limite 413)"
+                  hint="Lien direct (Dropbox, S3, Cloudinary, dossier public...)"
+                >
+                  <input
+                    className="input text-xs font-mono"
+                    placeholder="https://.../nouveau_fichier.mp3"
+                    value={replaceUrl}
+                    onChange={(e) => {
+                      setReplaceUrl(e.target.value);
+                      if (e.target.value.trim()) setReplaceFile(null);
+                    }}
+                  />
+                </Field>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-white/10">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setReplacingAsset(null)}
+                disabled={replaceBusy}
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                className="btn btn-gold btn-sm"
+                disabled={replaceBusy || (!replaceFile && !replaceUrl.trim())}
+              >
+                {replaceBusy ? <Spinner className="h-4 w-4" /> : <Icon name="check" className="h-4 w-4" />}
+                {replaceBusy ? "Remplacement..." : "Valider le remplacement"}
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </Modal>
+
+      {/* Modal 2 : Associer facilement à une campagne */}
+      <Modal
+        open={Boolean(attachingAsset)}
+        onClose={() => setAttachingAsset(null)}
+        title={`Associer à une campagne — ${attachingAsset?.title ?? ""}`}
+      >
+        {attachingAsset ? (
+          <form onSubmit={submitAttach} className="space-y-4">
+            <p className="text-xs text-cream/70">
+              Choisissez la campagne à laquelle vous souhaitez associer ce média, ainsi que son rôle.
+            </p>
+
+            <Field label="Sélectionnez la campagne cible *">
+              <select
+                className="select text-xs"
+                value={attachCampaignId}
+                onChange={(e) => setAttachCampaignId(e.target.value)}
+                required
+              >
+                {campaignsList.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.year})
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            <Field label="Rôle de ce média dans la campagne *">
+              <select
+                className="select text-xs"
+                value={attachRole}
+                onChange={(e) => setAttachRole(e.target.value as "photo" | "video" | "audio" | "logo")}
+                required
+              >
+                <option value="photo">Photographie principale de la carte</option>
+                <option value="audio">Musique de fond (ambiance musicale)</option>
+                <option value="video">Vidéo de vœux</option>
+                <option value="logo">Logo officiel affiché sur la carte</option>
+              </select>
+            </Field>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-white/10">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setAttachingAsset(null)}
+                disabled={attachBusy}
+              >
+                Annuler
+              </button>
+              <button type="submit" className="btn btn-gold btn-sm" disabled={attachBusy}>
+                {attachBusy ? <Spinner className="h-4 w-4" /> : <Icon name="check" className="h-4 w-4" />}
+                {attachBusy ? "Association..." : "Confirmer l'association"}
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </Modal>
+
+      {/* Modal 3 : Confirmation obligatoire de suppression */}
+      <Modal
+        open={Boolean(deletingAsset)}
+        onClose={() => setDeletingAsset(null)}
+        title="Confirmation obligatoire de suppression"
+      >
+        {deletingAsset ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-rose-400/40 bg-rose-950/30 p-4 text-xs leading-relaxed text-rose-100">
+              <p className="font-semibold text-rose-200 mb-1 flex items-center gap-2 text-sm">
+                <Icon name="alert" className="h-4 w-4 text-rose-300" />
+                Attention : suppression définitive
+              </p>
+              <p>
+                Vous êtes sur le point de supprimer définitivement le média suivant :
+              </p>
+              <p className="serif text-base font-semibold text-cream mt-1">
+                « {deletingAsset.title} » ({deletingAsset.originalName})
+              </p>
+              <p className="mt-2">
+                Ce fichier sera retiré de la base de données PostgreSQL et du stockage. S&apos;il était utilisé dans des campagnes de vœux, il en sera automatiquement détaché.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setDeletingAsset(null)}
+                disabled={deleteBusy}
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={() => void confirmDelete()}
+                disabled={deleteBusy}
+              >
+                {deleteBusy ? <Spinner className="h-4 w-4" /> : <Icon name="trash" className="h-4 w-4" />}
+                {deleteBusy ? "Suppression en cours..." : "Confirmer la suppression définitive"}
+              </button>
             </div>
           </div>
         ) : null}

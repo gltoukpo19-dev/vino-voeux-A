@@ -32,7 +32,14 @@ export function LoginForm({ logoUrl, ministryName }: { logoUrl: string; ministry
       <div className="panel anim-rise p-7 sm:p-9">
         <div className="flex flex-col items-center text-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={logoUrl} alt="Logo du ministère" className="h-20 w-20 rounded-full object-cover gold-ring anim-glow" />
+          <img
+            src={logoUrl}
+            alt="Logo officiel du ministère"
+            width={80}
+            height={80}
+            loading="eager"
+            className="h-20 w-20 rounded-full object-contain aspect-square gold-ring anim-glow bg-night-950 shadow-xl"
+          />
           <h1 className="serif mt-5 text-3xl font-semibold text-cream">Espace administrateur</h1>
           <p className="mt-1 text-xs uppercase tracking-[0.2em] text-gold-300/70">VINO Vœux</p>
           <p className="mt-3 text-sm text-cream/60">{ministryName}</p>

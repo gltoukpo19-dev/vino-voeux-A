@@ -156,8 +156,18 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
         <StarField stars={50} particles={10} seed={3} />
         <div className="panel anim-scale-in relative max-w-lg p-8 text-center">
           {card.media.logo ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={card.media.logo} alt="Logo du ministère" className="mx-auto mb-5 h-20 w-20 rounded-full gold-ring object-cover" />
+            <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-night-950/80 p-1 gold-ring shadow-xl">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={card.media.logo}
+                alt="Logo officiel du ministère VINO-ESVI"
+                width={80}
+                height={80}
+                loading="eager"
+                decoding="async"
+                className="h-full w-full rounded-full object-contain aspect-square"
+              />
+            </div>
           ) : null}
           <h1 className="serif text-3xl font-semibold text-cream">
             {card.state === "not_started" ? "Cette carte n'est pas encore ouverte" : "Ce lien a expiré"}
@@ -199,12 +209,18 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
       {mounted && phase === "intro" ? (
         <section className="relative z-10 flex min-h-[100svh] flex-col items-center justify-center px-6 py-16 text-center">
           {card.media.logo ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={card.media.logo}
-              alt="Emblème du ministère VINO-ESVI"
-              className="anim-scale-in h-24 w-24 rounded-full object-cover gold-ring anim-glow sm:h-28 sm:w-28"
-            />
+            <div className="anim-scale-in mx-auto flex h-24 w-24 items-center justify-center rounded-full bg-night-950/85 p-1 gold-ring anim-glow shadow-2xl sm:h-28 sm:w-28">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={card.media.logo}
+                alt="Emblème officiel du ministère VINO-ESVI"
+                width={112}
+                height={112}
+                loading="eager"
+                decoding="async"
+                className="h-full w-full rounded-full object-contain aspect-square"
+              />
+            </div>
           ) : null}
 
           <p className="anim-fade mt-8 text-[0.7rem] uppercase tracking-[0.42em] text-gold-300/80" style={{ animationDelay: "0.5s" }}>
@@ -259,8 +275,18 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
             }`}
           >
             {card.media.logo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={card.media.logo} alt="" className="mx-auto h-16 w-16 rounded-full object-cover gold-ring" />
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-night-950/80 p-0.5 gold-ring shadow-lg">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={card.media.logo}
+                  alt="Emblème du ministère"
+                  width={64}
+                  height={64}
+                  loading="eager"
+                  decoding="async"
+                  className="h-full w-full rounded-full object-contain aspect-square"
+                />
+              </div>
             ) : null}
             <p className="mt-5 text-[0.68rem] uppercase tracking-[0.4em] text-gold-300/75">
               {card.campaign.name} · {card.campaign.year}
