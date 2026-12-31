@@ -67,7 +67,9 @@ export default async function CampaignPreviewPage({ params }: { params: Promise<
         photo: assetUrl(campaign.photoAssetId ? assets.get(campaign.photoAssetId) : null),
         video: assetUrl(campaign.videoAssetId ? assets.get(campaign.videoAssetId) : null),
         audio: assetUrl(campaign.audioAssetId ? assets.get(campaign.audioAssetId) : null),
-        logo: campaign.logoAssetId ? assetUrl(assets.get(campaign.logoAssetId)) : settings.logoUrl,
+        logo: campaign.logoAssetId
+          ? assetUrl(assets.get(campaign.logoAssetId))
+          : settings.logoUrl || "/branding/vino-esvi-logo.png",
         photoTitle: null,
       },
       view: { count: 0 },

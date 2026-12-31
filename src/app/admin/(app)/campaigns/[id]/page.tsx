@@ -38,7 +38,7 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
           photoUrl: assetUrl(detail.assets.photo),
           videoUrl: assetUrl(detail.assets.video),
           audioUrl: assetUrl(detail.assets.audio),
-          logoUrl: detail.assets.logo ? assetUrl(detail.assets.logo) : settings.logoUrl,
+          logoUrl: detail.assets.logo ? assetUrl(detail.assets.logo) : settings.logoUrl || "/branding/vino-esvi-logo.png",
         }}
         recipients={detail.recipients as unknown as ClientRecipient[]}
         campaigns={campaignRows}

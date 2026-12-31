@@ -230,10 +230,14 @@ export async function getCardByToken(token: string): Promise<CardPayload | null>
         }
       : null,
     media: {
-      photo: assetUrl(photo),
+      photo: assetUrl(photo) || "/demo/carte-etoiles.jpg",
       video: assetUrl(video),
       audio: assetUrl(audio),
-      logo: logo ? assetUrl(logo) : settings.logoUrl,
+      logo:
+        (logo ? assetUrl(logo) : null) ||
+        settings.logoData ||
+        settings.logoUrl ||
+        "/branding/vino-esvi-logo.png",
       photoTitle: photo?.title ?? null,
     },
     view: { count: recipient.viewCount },

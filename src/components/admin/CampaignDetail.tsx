@@ -98,7 +98,7 @@ export function CampaignDetail({
       {element}
       <SectionTitle
         title={campaign.name}
-        subtitle={`Année ${campaign.year} · ${campaign.senderName || "Expéditeur à définir"} · ${formatDate(campaign.startDate)} → ${formatDate(campaign.endDate)}`}
+        subtitle={`Année ${campaign.year} · Expéditeur : ${campaign.senderName || "Non spécifié"} · Lancement : ${campaign.startDate ? formatDateTime(campaign.startDate) : "Immédiat"} · Clôture : ${campaign.endDate ? formatDateTime(campaign.endDate) : "Accès permanent (sans expiration)"} (${campaign.timeZone || "Africa/Porto-Novo"})`}
         icon="campaign"
         action={
           <>

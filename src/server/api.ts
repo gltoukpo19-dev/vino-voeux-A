@@ -633,12 +633,14 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
               }
             : null,
           media: {
-            photo: assetUrl(campaign.photoAssetId ? assets.get(campaign.photoAssetId) : null),
+            photo:
+              assetUrl(campaign.photoAssetId ? assets.get(campaign.photoAssetId) : null) ||
+              "/demo/carte-etoiles.jpg",
             video: assetUrl(campaign.videoAssetId ? assets.get(campaign.videoAssetId) : null),
             audio: assetUrl(campaign.audioAssetId ? assets.get(campaign.audioAssetId) : null),
             logo: campaign.logoAssetId
               ? assetUrl(assets.get(campaign.logoAssetId))
-              : settings.logoUrl,
+              : settings.logoUrl || "/branding/vino-esvi-logo.png",
             photoTitle: null,
           },
           view: { count: 0 },

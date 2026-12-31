@@ -1,6 +1,6 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "fs";
 import path from "path";
-import { or, eq } from "drizzle-orm";
+import { or, eq, ilike } from "drizzle-orm";
 import { UPLOAD_ROOT, persistBuffer } from "@/lib/media";
 import { ensureSeed } from "@/db/seed";
 import { db } from "@/db";
@@ -41,140 +41,155 @@ const TYPES: Record<string, string> = {
   ".flac": "audio/flac",
 };
 
-const FALLBACK_LOGO = path.join(process.cwd(), "public", "branding", "vino-esvi-logo.png");
-const FALLBACK_LOGO_JPG = path.join(process.cwd(), "public", "branding", "vino-esvi-logo.jpg");
+const FALLBACK_LOGO_PNG = path.join(process.cwd(), "public", "branding", "vino-esvi-logo.png");
+const FALLBACK_PHOTO_JPG = path.join(process.cwd(), "public", "demo", "carte-etoiles.jpg");
+
+function sliceBufferForRange(
+  buffer: Buffer,
+  mimeType: string,
+  rangeHeader: string | null,
+): Response {
+  const total = buffer.length;
+  if (rangeHeader) {
+    const match = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
+    if (match) {
+      const start = match[1] ? parseInt(match[1], 10) : 0;
+      const end = match[2] ? Math.min(parseInt(match[2], 10), total - 1) : total - 1;
+      if (start < total && end >= start) {
+        const sliced = buffer.subarray(start, end + 1);
+        return new Response(new Uint8Array(sliced), {
+          status: 206,
+          headers: {
+            "content-type": mimeType,
+            "content-length": String(sliced.length),
+            "content-range": `bytes ${start}-${end}/${total}`,
+            "accept-ranges": "bytes",
+            "cache-control": "public, max-age=31536000, immutable",
+          },
+        });
+      }
+    }
+  }
+
+  return new Response(new Uint8Array(buffer), {
+    status: 200,
+    headers: {
+      "content-type": mimeType,
+      "content-length": String(total),
+      "accept-ranges": "bytes",
+      "cache-control": "public, max-age=31536000, immutable",
+    },
+  });
+}
 
 export async function GET(request: Request, ctx: { params: Promise<{ key?: string[] }> }) {
   await ensureSeed();
   const { key } = await ctx.params;
   const segments = (key ?? []).map(decodeURIComponent);
   const rawKey = segments.join("/");
+  const lastSeg = segments[segments.length - 1] || "";
 
-  // 1. Chercher d'abord le fichier sur le disque local (cache rapide)
-  let full: string | null = resolveKey(segments);
+  // 1. Chercher d'abord le fichier sur le disque local
+  const full: string | null = resolveKey(segments);
 
-  // 2. Si le fichier physique est introuvable sur le disque (ce qui arrive après redémarrage
-  //    ou fermeture du serveur/conteneur éphémère), on recherche l'enregistrement dans PostgreSQL
-  if (!full) {
-    const rows = await db
-      .select()
-      .from(mediaAssets)
-      .where(
-        or(
-          eq(mediaAssets.storageKey, rawKey),
-          eq(mediaAssets.id, segments[segments.length - 1] || ""),
-          eq(mediaAssets.sha256, segments[segments.length - 1] || ""),
-        ),
-      )
-      .limit(1);
+  if (full) {
+    const stat = statSync(/* turbopackIgnore: true */ full);
+    const type = TYPES[path.extname(full).toLowerCase()] ?? "application/octet-stream";
+    const range = request.headers.get("range");
 
-    const asset = rows[0];
-    if (asset) {
-      // Si le média est une URL externe (S3, Cloudinary, etc.)
-      if (asset.storageKey.startsWith("http://") || asset.storageKey.startsWith("https://")) {
-        return Response.redirect(asset.storageKey, 302);
+    if (range) {
+      const match = /bytes=(\d*)-(\d*)/.exec(range);
+      const start = match?.[1] ? parseInt(match[1], 10) : 0;
+      const end = match?.[2] ? Math.min(parseInt(match[2], 10), stat.size - 1) : stat.size - 1;
+      if (start >= stat.size || end < start) {
+        return new Response(null, { status: 416, headers: { "content-range": `bytes */${stat.size}` } });
       }
-
-      // Si le contenu binaire est sauvegardé en base de données PostgreSQL dans dataBase64
-      if (asset.dataBase64) {
-        const buffer = Buffer.from(asset.dataBase64, "base64");
-        // Tentative de réécriture sur disque pour auto-restauration
-        try {
-          persistBuffer(buffer, asset.storageKey);
-        } catch {
-          /* silencieux */
-        }
-        return new Response(buffer, {
-          status: 200,
-          headers: {
-            "content-type": asset.mimeType || "application/octet-stream",
-            "content-length": String(buffer.length),
-            "cache-control": "public, max-age=31536000, immutable",
-            "accept-ranges": "bytes",
-          },
-        });
-      }
+      const stream = createReadStream(/* turbopackIgnore: true */ full, { start, end });
+      return new Response(stream as unknown as ReadableStream, {
+        status: 206,
+        headers: {
+          "content-type": type,
+          "content-length": String(end - start + 1),
+          "content-range": `bytes ${start}-${end}/${stat.size}`,
+          "accept-ranges": "bytes",
+          "cache-control": "public, max-age=31536000, immutable",
+        },
+      });
     }
 
-    // Repli de secours pour les logos du ministère :
-    const isLogo = segments.some((s) => s.toLowerCase().includes("logo"));
-    if (isLogo) {
-      const settings = await getSettings();
-      if (settings.logoData && settings.logoData.startsWith("data:")) {
-        const match = /^data:([^;]+);base64,(.+)$/.exec(settings.logoData);
-        if (match) {
-          const mime = match[1];
-          const buf = Buffer.from(match[2], "base64");
-          return new Response(buf, {
-            status: 200,
-            headers: {
-              "content-type": mime,
-              "content-length": String(buf.length),
-              "cache-control": "public, max-age=86400",
-            },
-          });
-        }
-      }
-      if (existsSync(FALLBACK_LOGO)) {
-        const buf = readFileSync(FALLBACK_LOGO);
-        return new Response(buf, {
-          status: 200,
-          headers: {
-            "content-type": "image/png",
-            "content-length": String(buf.length),
-            "cache-control": "public, max-age=86400",
-          },
-        });
-      }
-      if (existsSync(FALLBACK_LOGO_JPG)) {
-        const buf = readFileSync(FALLBACK_LOGO_JPG);
-        return new Response(buf, {
-          status: 200,
-          headers: {
-            "content-type": "image/jpeg",
-            "content-length": String(buf.length),
-            "cache-control": "public, max-age=86400",
-          },
-        });
-      }
-    }
-
-    return new Response("Fichier introuvable", { status: 404 });
-  }
-
-  // 3. Fichier présent sur le disque : lecture et diffusion avec support Range (audio/vidéo)
-  const stat = statSync(/* turbopackIgnore: true */ full);
-  const type = TYPES[path.extname(full).toLowerCase()] ?? "application/octet-stream";
-  const range = request.headers.get("range");
-
-  if (range) {
-    const match = /bytes=(\d*)-(\d*)/.exec(range);
-    const start = match?.[1] ? parseInt(match[1], 10) : 0;
-    const end = match?.[2] ? Math.min(parseInt(match[2], 10), stat.size - 1) : stat.size - 1;
-    if (start >= stat.size || end < start) {
-      return new Response(null, { status: 416, headers: { "content-range": `bytes */${stat.size}` } });
-    }
-    const stream = createReadStream(/* turbopackIgnore: true */ full, { start, end });
+    const stream = createReadStream(/* turbopackIgnore: true */ full);
     return new Response(stream as unknown as ReadableStream, {
-      status: 206,
+      status: 200,
       headers: {
         "content-type": type,
-        "content-length": String(end - start + 1),
-        "content-range": `bytes ${start}-${end}/${stat.size}`,
+        "content-length": String(stat.size),
         "accept-ranges": "bytes",
-        "cache-control": "public, max-age=31536000, immutable",
+        "cache-control": "public, max-age=86400, stale-while-revalidate=604800",
       },
     });
   }
 
-  const stream = createReadStream(/* turbopackIgnore: true */ full);
-  return new Response(stream as unknown as ReadableStream, {
-    status: 200,
-    headers: {
-      "content-type": type,
-      "content-length": String(stat.size),
-      "accept-ranges": "bytes",
-      "cache-control": "public, max-age=86400, stale-while-revalidate=604800",
-    },
-  });
+  // 2. Si le fichier physique est absent du disque (redémarrage conteneur / Vercel),
+  //    recherche dans PostgreSQL par clé de stockage, identifiant ou sha256
+  const rows = await db
+    .select()
+    .from(mediaAssets)
+    .where(
+      or(
+        eq(mediaAssets.storageKey, rawKey),
+        ilike(mediaAssets.storageKey, `%${lastSeg}`),
+        eq(mediaAssets.id, lastSeg),
+        eq(mediaAssets.sha256, lastSeg),
+      ),
+    )
+    .limit(1);
+
+  const asset = rows[0];
+  if (asset) {
+    // Si c'est une URL externe (Cloudinary, Dropbox, S3, etc.)
+    if (asset.storageKey.startsWith("http://") || asset.storageKey.startsWith("https://")) {
+      return Response.redirect(asset.storageKey, 302);
+    }
+
+    // Si le binaire est sauvegardé en base PostgreSQL (Neon)
+    if (asset.dataBase64) {
+      const buffer = Buffer.from(asset.dataBase64, "base64");
+      // Tentative de réécriture sur disque pour restaurer le cache
+      try {
+        persistBuffer(buffer, asset.storageKey);
+      } catch {
+        /* silencieux sur filesystem en lecture seule */
+      }
+      return sliceBufferForRange(
+        buffer,
+        asset.mimeType || "application/octet-stream",
+        request.headers.get("range"),
+      );
+    }
+  }
+
+  // 3. Replis de secours intelligents garantissant zéro image ou logo brisé :
+  const isLogo = segments.some((s) => s.toLowerCase().includes("logo"));
+  if (isLogo) {
+    const settings = await getSettings();
+    if (settings.logoData && settings.logoData.startsWith("data:")) {
+      const match = /^data:([^;]+);base64,(.+)$/.exec(settings.logoData);
+      if (match) {
+        const buf = Buffer.from(match[2], "base64");
+        return sliceBufferForRange(buf, match[1] || "image/png", request.headers.get("range"));
+      }
+    }
+    if (existsSync(FALLBACK_LOGO_PNG)) {
+      const buf = readFileSync(FALLBACK_LOGO_PNG);
+      return sliceBufferForRange(buf, "image/png", request.headers.get("range"));
+    }
+  }
+
+  const isImage = segments.some((s) => s.toLowerCase().includes("image"));
+  if (isImage && existsSync(FALLBACK_PHOTO_JPG)) {
+    const buf = readFileSync(FALLBACK_PHOTO_JPG);
+    return sliceBufferForRange(buf, "image/jpeg", request.headers.get("range"));
+  }
+
+  return new Response("Fichier introuvable", { status: 404 });
 }

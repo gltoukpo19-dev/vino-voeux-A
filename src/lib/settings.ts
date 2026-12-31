@@ -19,15 +19,15 @@ export type AppSettings = {
   authorRole: string;
 };
 
-export const DEFAULT_LOGO_URL = "/branding/vino-esvi-logo.jpg";
+export const DEFAULT_LOGO_URL = "/branding/vino-esvi-logo.png";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   ministryName: "Ministère Vie Nouvelle Espérance Vivante",
   ministryShortName: "VINO-ESVI",
   logoAssetId: null,
-  logoUrl: "/api/branding/logo",
+  logoUrl: "/branding/vino-esvi-logo.png",
   logoData: null,
-  logoMimeType: "image/jpeg",
+  logoMimeType: "image/png",
   logoUpdatedAt: null,
   defaultSenderName: "Guy Landry Toukpo-Berger",
   defaultSignature: "Ministère VINO-ESVI — Vie Nouvelle Espérance Vivante",

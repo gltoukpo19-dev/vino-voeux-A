@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "fs";
 import path from "path";
-import { count, eq } from "drizzle-orm";
+import { count, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appSettings,
@@ -16,6 +16,7 @@ import {
   buildStorageKey,
   ensureUploadDir,
   persistBuffer,
+  readStorageFile,
   type MediaKind,
 } from "@/lib/media";
 import { DEFAULT_LICENSE, DEFAULT_TRANSLATION, VERSE_SEED } from "@/lib/verse-bank";
@@ -125,7 +126,11 @@ async function storeBuffer(
   campaignId: string | null = null,
 ) {
   const storageKey = buildStorageKey(kind, originalName, buffer);
-  persistBuffer(buffer, storageKey);
+  try {
+    persistBuffer(buffer, storageKey);
+  } catch {
+    /* silencieux */
+  }
   const [row] = await db
     .insert(mediaAssets)
     .values({
@@ -136,11 +141,14 @@ async function storeBuffer(
       mimeType,
       bytes: buffer.length,
       sha256: sha256(buffer),
+      dataBase64: buffer.toString("base64"),
+      url: `/api/files/${storageKey}`,
       status: "validated",
       controlReport: [
         "Fichier de démonstration généré par l'application",
         `Extension vérifiée : .${originalName.split(".").pop()}`,
         `Taille vérifiée : ${(buffer.length / 1024).toFixed(0)} Ko`,
+        "Sauvegarde permanente dans PostgreSQL activée",
       ],
       campaignId,
     })
@@ -185,6 +193,29 @@ async function seed() {
     .limit(1);
   if (existingSettings.length === 0) {
     await saveSettings({});
+  }
+
+  // Rétrocompatibilité : peuple dataBase64 pour les anciens enregistrements
+  // afin que les photos et musiques ne disparaissent jamais après un redémarrage
+  try {
+    const missingBase64 = await db
+      .select()
+      .from(mediaAssets)
+      .where(isNull(mediaAssets.dataBase64));
+    for (const item of missingBase64) {
+      const diskBuf = readStorageFile(item.storageKey);
+      if (diskBuf) {
+        await db
+          .update(mediaAssets)
+          .set({
+            dataBase64: diskBuf.toString("base64"),
+            url: `/api/files/${item.storageKey}`,
+          })
+          .where(eq(mediaAssets.id, item.id));
+      }
+    }
+  } catch (err) {
+    console.warn("[seed] Migration dataBase64 ignorée :", err);
   }
 
   /* 3. Bibliothèque multimédia de démonstration ----------------------- */

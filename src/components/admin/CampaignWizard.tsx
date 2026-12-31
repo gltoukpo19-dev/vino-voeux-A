@@ -215,6 +215,26 @@ export function CampaignWizard({
     }
   };
 
+  const deleteMedia = async (assetId: string, assetTitle: string) => {
+    if (
+      !window.confirm(
+        `Supprimer définitivement « ${assetTitle} » de la bibliothèque de médias ?`,
+      )
+    )
+      return;
+    try {
+      await api.del(`/api/media/${assetId}`);
+      setAssets((prev) => prev.filter((a) => a.id !== assetId));
+      if (form.photoAssetId === assetId) set("photoAssetId", "");
+      if (form.videoAssetId === assetId) set("videoAssetId", "");
+      if (form.audioAssetId === assetId) set("audioAssetId", "");
+      if (form.logoAssetId === assetId) set("logoAssetId", "");
+      notify(`« ${assetTitle} » supprimé de la bibliothèque`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erreur de suppression", "error");
+    }
+  };
+
   const submit = async () => {
     if (Object.keys(errors).length) {
       notify(Object.values(errors)[0], "error");
@@ -361,15 +381,15 @@ export function CampaignWizard({
                         onChange={(e) => set("hasEndExpiry", e.target.checked)}
                       />
                       <span className="text-xs font-semibold text-cream">
-                        Programmer une date d&apos;expiration des liens
+                        Ajouter une date de clôture de la campagne
                       </span>
                     </label>
 
                     {form.hasEndExpiry ? (
                       <Field
-                        label="Date et heure d'expiration"
+                        label="Date et heure de clôture de la campagne"
                         error={errors.endDate}
-                        hint="Après cette échéance, le lien affichera le message d'expiration."
+                        hint="À partir de cette date et heure précise, la campagne sera clôturée et les liens afficheront le message de clôture."
                       >
                         <input
                           className="input text-xs"
@@ -380,7 +400,7 @@ export function CampaignWizard({
                       </Field>
                     ) : (
                       <p className="rounded-lg bg-black/30 p-2.5 text-[0.72rem] leading-relaxed text-emerald-200 border border-emerald-400/20">
-                        ✓ <strong>Aucune expiration :</strong> Vos liens restent valides en permanence, sur tous les téléphones (Android, iPhone) et ordinateurs, sans risque de fermeture injustifiée.
+                        ✓ <strong>Campagne permanente (sans date de clôture) :</strong> Vos liens restent valides en permanence, sur tous les téléphones cellulaires (Android, iPhone, etc.), sans aucune interruption.
                       </p>
                     )}
                   </div>
@@ -443,6 +463,7 @@ export function CampaignWizard({
                 onSelect={(id) => set("photoAssetId", id)}
                 onUpload={(file) => void upload(file, "image")}
                 onAddByUrl={(url, title) => addByUrl(url, title, "image")}
+                onDeleteMedia={deleteMedia}
                 busy={busy}
                 error={errors.photo}
                 accept="image/*"
@@ -458,6 +479,7 @@ export function CampaignWizard({
                   onSelect={(id) => set("videoAssetId", id)}
                   onUpload={(file) => void upload(file, "video")}
                   onAddByUrl={(url, title) => addByUrl(url, title, "video")}
+                  onDeleteMedia={deleteMedia}
                   busy={busy}
                   error={errors.video}
                   accept="video/*"
@@ -473,6 +495,7 @@ export function CampaignWizard({
                 onSelect={(id) => set("audioAssetId", id)}
                 onUpload={(file) => void upload(file, "audio")}
                 onAddByUrl={(url, title) => addByUrl(url, title, "audio")}
+                onDeleteMedia={deleteMedia}
                 busy={busy}
                 accept="audio/*"
                 urlPlaceholder="https://.../chanson.mp3 ou /audio/chanson.mp3"
@@ -487,6 +510,7 @@ export function CampaignWizard({
                 onSelect={(id) => set("logoAssetId", id)}
                 onUpload={(file) => void upload(file, "logo")}
                 onAddByUrl={(url, title) => addByUrl(url, title, "logo")}
+                onDeleteMedia={deleteMedia}
                 busy={busy}
                 accept="image/*"
                 urlPlaceholder="https://.../logo.png ou /branding/vino-esvi-logo.png"
@@ -719,6 +743,7 @@ function MediaPicker({
   onSelect,
   onUpload,
   onAddByUrl,
+  onDeleteMedia,
   busy,
   error,
   accept,
@@ -732,6 +757,7 @@ function MediaPicker({
   onSelect: (id: string) => void;
   onUpload: (file: File) => void;
   onAddByUrl?: (url: string, title: string) => Promise<void>;
+  onDeleteMedia?: (id: string, title: string) => Promise<void>;
   busy: boolean;
   error?: string;
   accept: string;
@@ -831,14 +857,15 @@ function MediaPicker({
         <p className="text-xs text-cream/45">Aucun fichier dans la bibliothèque pour ce type.</p>
       ) : (
         <div className="scroll-slim flex gap-3 overflow-x-auto pb-2">
-          {assets.slice(0, 24).map((asset) => (
-            <button
+          {assets.slice(0, 36).map((asset) => (
+            <div
               key={asset.id}
-              type="button"
               onClick={() => onSelect(selectedId === asset.id ? "" : asset.id)}
               className={cn(
-                "group relative h-24 w-32 shrink-0 overflow-hidden rounded-xl border transition",
-                selectedId === asset.id ? "border-gold-400 ring-2 ring-gold-400/40" : "border-white/10 hover:border-gold-400/50",
+                "group relative h-24 w-32 shrink-0 cursor-pointer overflow-hidden rounded-xl border transition",
+                selectedId === asset.id
+                  ? "border-gold-400 ring-2 ring-gold-400/40"
+                  : "border-white/10 hover:border-gold-400/50",
               )}
               title={asset.title}
             >
@@ -855,12 +882,28 @@ function MediaPicker({
               <span className="absolute inset-x-0 bottom-0 truncate bg-night-950/80 px-2 py-1 text-[0.62rem] text-cream/80">
                 {asset.title}
               </span>
+
+              {/* Bouton de suppression directe pendant la création/modification de campagne */}
+              {onDeleteMedia ? (
+                <button
+                  type="button"
+                  className="absolute left-1 top-1 z-10 grid h-6 w-6 place-items-center rounded-full bg-rose-950/90 text-rose-200 border border-rose-400/40 opacity-70 hover:opacity-100 hover:scale-110 transition shadow"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onDeleteMedia(asset.id, asset.title);
+                  }}
+                  title="Supprimer définitivement ce média"
+                >
+                  <Icon name="trash" className="h-3 w-3" />
+                </button>
+              ) : null}
+
               {selectedId === asset.id ? (
                 <span className="absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-full bg-gold-400 text-night-950">
                   <Icon name="check" className="h-3 w-3" strokeWidth={3} />
                 </span>
               ) : null}
-            </button>
+            </div>
           ))}
         </div>
       )}

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StarField } from "@/components/StarField";
 import { Icon } from "@/components/ui";
 import { themeLabel } from "@/lib/verse-bank";
-import { copyText } from "@/lib/client-api";
 
 export type CardData = {
   state: "ok" | "expired" | "not_started" | "not_found";
@@ -48,11 +47,22 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
   const [stage, setStage] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [volume, setVolume] = useState(0.75);
+  const [volume, setVolume] = useState(0.85);
   const [audioFailed, setAudioFailed] = useState(false);
   const [audioReady, setAudioReady] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [videoOk, setVideoOk] = useState(true);
+
+  // Logo avec repli automatique vers l'emblème officiel original
+  const [logoSrc, setLogoSrc] = useState<string>(
+    card.media.logo || "/branding/vino-esvi-logo.png",
+  );
+
+  // Photo avec repli automatique si le lien du serveur est brisé ou manquant
+  const [photoSrc, setPhotoSrc] = useState<string>(
+    card.media.photo || "/demo/carte-etoiles.jpg",
+  );
+  const [photoHidden, setPhotoHidden] = useState(false);
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const messageRef = useRef<HTMLDivElement | null>(null);
   // Sans JavaScript (ou avant hydratation), la fiche est rendue intégralement :
@@ -60,7 +70,7 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
-  const showPhoto = card.campaign.mediaMode !== "video" && Boolean(card.media.photo);
+  const showPhoto = card.campaign.mediaMode !== "video" && !photoHidden && Boolean(photoSrc);
   const showVideo = card.campaign.mediaMode !== "photo" && Boolean(card.media.video) && videoOk;
   const paragraphs = useMemo(
     () =>
@@ -85,29 +95,57 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
 
   const startAudio = useCallback(async () => {
     const audio = audioRef.current;
-    if (!audio || audioFailed || !card.media.audio) return;
+    if (!audio || !card.media.audio) return;
     try {
+      setAudioFailed(false);
       audio.volume = volume;
       audio.muted = false;
       await audio.play();
       setPlaying(true);
       setMuted(false);
       track(token, "music");
-    } catch {
-      setAudioFailed(true);
+    } catch (err) {
+      console.warn("[audio] Lecture automatique en attente du geste utilisateur sur mobile :", err);
+      // Sur smartphone (Android, iPhone), la politique d'autoplay des navigateurs
+      // suspend l'audio jusqu'à ce que l'utilisateur touche l'écran.
+      // On conserve l'audio prêt avec le bouton Play doré actif.
+      setPlaying(false);
     }
-  }, [audioFailed, card.media.audio, token, volume]);
+  }, [card.media.audio, token, volume]);
 
-  const toggleAudio = useCallback(() => {
+  const toggleAudio = useCallback(async () => {
     const audio = audioRef.current;
     if (!audio || !card.media.audio) return;
     if (audio.paused) {
-      void startAudio();
+      setAudioFailed(false);
+      audio.volume = volume;
+      audio.muted = false;
+      try {
+        await audio.play();
+        setPlaying(true);
+        setMuted(false);
+        setAudioFailed(false);
+        track(token, "music");
+      } catch (err) {
+        console.warn("[audio] Premier essai bloqué, tentative de rechargement du flux...", err);
+        try {
+          audio.load();
+          await audio.play();
+          setPlaying(true);
+          setMuted(false);
+          setAudioFailed(false);
+          track(token, "music");
+        } catch (err2) {
+          console.error("[audio] Échec définitif de lecture :", err2);
+          setAudioFailed(true);
+          setPlaying(false);
+        }
+      }
     } else {
       audio.pause();
       setPlaying(false);
     }
-  }, [card.media.audio, startAudio]);
+  }, [card.media.audio, token, volume]);
 
   const toggleMute = useCallback(() => {
     const audio = audioRef.current;
@@ -127,48 +165,25 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
 
   const revealed = (index: number) => !mounted || (phase === "story" && stage >= index);
 
-  const shareLink = typeof window !== "undefined" ? window.location.href : "";
-
-  const onCopy = async () => {
-    const ok = await copyText(shareLink);
-    setCopied(ok);
-    setTimeout(() => setCopied(false), 2200);
-  };
-
-  const onShare = async () => {
-    const text = `Mon vœu pour toi — ${card.campaign.senderName}`;
-    if (typeof navigator !== "undefined" && navigator.share) {
-      try {
-        await navigator.share({ title: "VINO Vœux", text, url: shareLink });
-        track(token, "share");
-        return;
-      } catch {
-        /* annulé */
-      }
-    }
-    await onCopy();
-  };
-
   /* ---------------- Carte expirée / pas encore ouverte ---------------- */
   if (card.state !== "ok") {
     return (
       <main className="bg-cosmos relative flex min-h-screen items-center justify-center overflow-hidden px-6 py-16">
         <StarField stars={50} particles={10} seed={3} />
         <div className="panel anim-scale-in relative max-w-lg p-8 text-center">
-          {card.media.logo ? (
-            <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-night-950/80 p-1 gold-ring shadow-xl">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={card.media.logo}
-                alt="Logo officiel du ministère VINO-ESVI"
-                width={80}
-                height={80}
-                loading="eager"
-                decoding="async"
-                className="h-full w-full rounded-full object-contain aspect-square"
-              />
-            </div>
-          ) : null}
+          <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-night-950/80 p-1 gold-ring shadow-xl">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={logoSrc}
+              alt="Logo officiel du ministère VINO-ESVI"
+              width={80}
+              height={80}
+              loading="eager"
+              decoding="async"
+              onError={() => setLogoSrc("/branding/vino-esvi-logo.png")}
+              className="h-full w-full rounded-full object-contain aspect-square"
+            />
+          </div>
           <h1 className="serif text-3xl font-semibold text-cream">
             {card.state === "not_started" ? "Cette carte n'est pas encore ouverte" : "Ce lien a expiré"}
           </h1>
@@ -197,9 +212,16 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
           ref={audioRef}
           src={card.media.audio}
           loop
-          preload="none"
-          onCanPlay={() => setAudioReady(true)}
-          onError={() => setAudioFailed(true)}
+          preload="auto"
+          playsInline
+          onCanPlay={() => {
+            setAudioReady(true);
+            setAudioFailed(false);
+          }}
+          onError={() => {
+            setAudioFailed(true);
+            setPlaying(false);
+          }}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
         />
@@ -208,20 +230,19 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
       {/* ---------------- Écran d'accueil ---------------- */}
       {mounted && phase === "intro" ? (
         <section className="relative z-10 flex min-h-[100svh] flex-col items-center justify-center px-6 py-16 text-center">
-          {card.media.logo ? (
-            <div className="anim-scale-in mx-auto flex h-24 w-24 items-center justify-center rounded-full bg-night-950/85 p-1 gold-ring anim-glow shadow-2xl sm:h-28 sm:w-28">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={card.media.logo}
-                alt="Emblème officiel du ministère VINO-ESVI"
-                width={112}
-                height={112}
-                loading="eager"
-                decoding="async"
-                className="h-full w-full rounded-full object-contain aspect-square"
-              />
-            </div>
-          ) : null}
+          <div className="anim-scale-in mx-auto flex h-24 w-24 items-center justify-center rounded-full bg-night-950/85 p-1 gold-ring anim-glow shadow-2xl sm:h-28 sm:w-28">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={logoSrc}
+              alt="Emblème officiel du ministère VINO-ESVI"
+              width={112}
+              height={112}
+              loading="eager"
+              decoding="async"
+              onError={() => setLogoSrc("/branding/vino-esvi-logo.png")}
+              className="h-full w-full rounded-full object-contain aspect-square"
+            />
+          </div>
 
           <p className="anim-fade mt-8 text-[0.7rem] uppercase tracking-[0.42em] text-gold-300/80" style={{ animationDelay: "0.5s" }}>
             Une attention personnelle pour
@@ -274,20 +295,19 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
               revealed(1) ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0"
             }`}
           >
-            {card.media.logo ? (
-              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-night-950/80 p-0.5 gold-ring shadow-lg">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={card.media.logo}
-                  alt="Emblème du ministère"
-                  width={64}
-                  height={64}
-                  loading="eager"
-                  decoding="async"
-                  className="h-full w-full rounded-full object-contain aspect-square"
-                />
-              </div>
-            ) : null}
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-night-950/80 p-0.5 gold-ring shadow-lg">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={logoSrc}
+                alt="Emblème officiel du ministère VINO-ESVI"
+                width={64}
+                height={64}
+                loading="eager"
+                decoding="async"
+                onError={() => setLogoSrc("/branding/vino-esvi-logo.png")}
+                className="h-full w-full rounded-full object-contain aspect-square"
+              />
+            </div>
             <p className="mt-5 text-[0.68rem] uppercase tracking-[0.4em] text-gold-300/75">
               {card.campaign.name} · {card.campaign.year}
             </p>
@@ -314,11 +334,18 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
                 <figure className="relative overflow-hidden rounded-3xl border border-gold-400/25 shadow-[0_40px_90px_-40px_rgba(0,0,0,0.9)]">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={card.media.photo ?? ""}
-                    alt={card.media.photoTitle ?? "Illustration de votre carte de vœux"}
+                    src={photoSrc}
+                    alt="Illustration de vos vœux"
                     className="h-auto w-full object-cover"
-                    loading="lazy"
+                    loading="eager"
                     decoding="async"
+                    onError={() => {
+                      if (photoSrc !== "/demo/carte-etoiles.jpg") {
+                        setPhotoSrc("/demo/carte-etoiles.jpg");
+                      } else {
+                        setPhotoHidden(true);
+                      }
+                    }}
                   />
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-night-950/70 via-transparent to-transparent" />
                   <div className="sheen pointer-events-none absolute inset-0 opacity-40" />
@@ -436,22 +463,15 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
             </div>
           </section>
 
-          <footer className="pb-4 text-center text-xs text-cream/40">
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onShare}>
-                <Icon name="send" className="h-4 w-4" />
-                Partager ce lien
-              </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onCopy}>
-                <Icon name={copied ? "check" : "copy"} className="h-4 w-4" />
-                {copied ? "Lien copié" : "Copier le lien"}
-              </button>
-            </div>
-            <p className="mt-6">
-              Carte générée par <span className="text-gold-300/80">VINO Vœux</span> — application web progressive du
-              ministère VINO-ESVI.
+          <footer className="pb-8 text-center text-xs text-cream/45 space-y-2">
+            <div className="mx-auto my-4 h-px w-24 bg-gradient-to-r from-transparent via-gold-400/40 to-transparent" />
+            <p className="serif text-sm font-medium text-gold-200">
+              Carte de vœux personnelle · {firstName}
+            </p>
+            <p className="text-[0.7rem] text-cream/40">
+              {card.campaign.name} · Ministère Vie Nouvelle Espérance Vivante (VINO-ESVI)
               <br />
-              Auteur et concepteur : Guy Landry Toukpo-Berger.
+              Auteur et concepteur : Guy Landry Toukpo-Berger
             </p>
           </footer>
         </div>
@@ -474,11 +494,11 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
                 {phase === "intro" ? "Écouter mon message" : playing ? "Ambiance musicale en cours" : "Musique en pause"}
               </p>
               <p className="truncate text-xs text-cream/50">
-                {audioFailed
-                  ? "Audio indisponible — la carte reste lisible"
-                  : audioReady || playing
-                    ? "Touchez pour mettre en pause, reprendre ou couper le son"
-                    : "Chargement de la musique…"}
+                {playing
+                  ? "Musique en cours · Touchez pour mettre en pause"
+                  : audioFailed
+                    ? "Appuyez sur ▶ pour démarrer la musique"
+                    : "Appuyez sur ▶ pour écouter la musique"}
               </p>
             </div>
             <button

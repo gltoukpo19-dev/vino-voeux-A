@@ -45,7 +45,13 @@ export default async function LandingPage() {
       <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-5">
         <div className="flex items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={settings.logoUrl} alt="Logo du ministère" className="h-11 w-11 rounded-full object-cover gold-ring" />
+          <img
+            src={settings.logoUrl || "/branding/vino-esvi-logo.png"}
+            alt="Logo officiel du ministère VINO-ESVI"
+            width={44}
+            height={44}
+            className="h-11 w-11 rounded-full object-contain aspect-square gold-ring bg-night-950"
+          />
           <div className="leading-tight">
             <p className="serif text-lg font-semibold text-cream">VINO Vœux</p>
             <p className="text-[0.65rem] uppercase tracking-[0.2em] text-gold-300/70">{settings.ministryShortName}</p>
@@ -109,7 +115,13 @@ export default async function LandingPage() {
                 <StarField stars={40} particles={10} seed={17} intensity={0.9} />
                 <div className="relative">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={settings.logoUrl} alt="" className="mx-auto h-14 w-14 rounded-full object-cover gold-ring" />
+                  <img
+                    src={settings.logoUrl || "/branding/vino-esvi-logo.png"}
+                    alt="Emblème VINO-ESVI"
+                    width={56}
+                    height={56}
+                    className="mx-auto h-14 w-14 rounded-full object-contain aspect-square gold-ring bg-night-950"
+                  />
                   <p className="mt-4 text-[0.6rem] uppercase tracking-[0.32em] text-gold-300/80">Une attention pour</p>
                   <p className="serif mt-2 text-4xl font-semibold">
                     <span className="gold-text">Ruth</span>
@@ -259,7 +271,13 @@ export default async function LandingPage() {
       <footer className="relative z-10 border-t border-gold-400/12 bg-night-950/70 px-5 py-10">
         <div className="mx-auto flex max-w-6xl flex-col items-center gap-5 text-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={settings.logoUrl} alt="Logo du ministère" className="h-16 w-16 rounded-full object-cover gold-ring" />
+          <img
+            src={settings.logoUrl || "/branding/vino-esvi-logo.png"}
+            alt="Logo officiel du ministère"
+            width={64}
+            height={64}
+            className="h-16 w-16 rounded-full object-contain aspect-square gold-ring bg-night-950"
+          />
           <div>
             <p className="serif text-2xl text-cream">{settings.ministryName}</p>
             <p className="mt-1 text-sm text-cream/60">

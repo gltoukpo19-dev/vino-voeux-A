@@ -161,7 +161,13 @@ export default async function GuidePage() {
       <header className="relative z-10 border-b border-gold-400/12 bg-night-950/80 px-5 py-4 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={settings.logoUrl} alt="" className="h-10 w-10 rounded-full object-cover gold-ring" />
+          <img
+            src={settings.logoUrl || "/branding/vino-esvi-logo.png"}
+            alt="Logo officiel du ministère"
+            width={40}
+            height={40}
+            className="h-10 w-10 rounded-full object-contain aspect-square gold-ring bg-night-950"
+          />
           <div className="mr-auto">
             <p className="serif text-lg text-cream">VINO Vœux — Guide d'installation</p>
             <p className="text-[0.65rem] uppercase tracking-[0.2em] text-gold-300/70">{settings.ministryName}</p>

@@ -6,7 +6,7 @@ import { EmptyState, Icon, ProgressBar, SectionTitle, Spinner, StatusBadge, useT
 import { api } from "@/lib/client-api";
 import type { ClientCampaignSummary } from "@/lib/client-types";
 import { THEME_IDS, THEMES } from "@/lib/verse-bank";
-import { formatDate } from "@/lib/utils";
+import { formatDate, formatDateTime, cn } from "@/lib/utils";
 
 export function CampaignsList({ initial }: { initial: ClientCampaignSummary[] }) {
   const [campaigns, setCampaigns] = useState<ClientCampaignSummary[]>(initial);
@@ -54,6 +54,26 @@ export function CampaignsList({ initial }: { initial: ClientCampaignSummary[] })
       await api.del(`/api/campaigns/${campaign.id}`);
       setCampaigns((prev) => prev.filter((row) => row.id !== campaign.id));
       notify("Campagne supprimée");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erreur", "error");
+    }
+  };
+
+  const toggleClose = async (campaign: ClientCampaignSummary) => {
+    const isClosed = campaign.status === "closed";
+    const nextStatus = isClosed ? "active" : "closed";
+    const actionText = isClosed ? "rouvrir" : "clôturer";
+    if (!window.confirm(`Voulez-vous ${actionText} la campagne « ${campaign.name} » ?`)) return;
+    try {
+      await api.patch(`/api/campaigns/${campaign.id}`, { status: nextStatus });
+      setCampaigns((prev) =>
+        prev.map((c) => (c.id === campaign.id ? { ...c, status: nextStatus } : c)),
+      );
+      notify(
+        isClosed
+          ? "Campagne rouverte : les liens des destinataires sont à nouveau accessibles !"
+          : "Campagne clôturée : les liens des destinataires sont désormais fermés.",
+      );
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erreur", "error");
     }
@@ -130,6 +150,41 @@ export function CampaignsList({ initial }: { initial: ClientCampaignSummary[] })
               </div>
 
               <div className="flex flex-1 flex-col gap-4 p-5">
+                {/* Programmation exacte : Date et Heure visibles pour l'administrateur */}
+                <div className="rounded-xl border border-gold-400/20 bg-black/35 p-3 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between text-cream/80">
+                    <span className="flex items-center gap-1.5 text-cream/60">
+                      <Icon name="play" className="h-3.5 w-3.5 text-emerald-300" />
+                      <span>Date & Heure de début :</span>
+                    </span>
+                    <span className="font-semibold text-cream">
+                      {campaign.startDate ? formatDateTime(campaign.startDate) : "Lancement immédiat"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-cream/80">
+                    <span className="flex items-center gap-1.5 text-cream/60">
+                      <Icon name="clock" className="h-3.5 w-3.5 text-gold-300" />
+                      <span>Date & Heure de clôture :</span>
+                    </span>
+                    <span
+                      className={cn(
+                        "font-semibold",
+                        campaign.endDate ? "text-gold-200" : "text-emerald-300",
+                      )}
+                    >
+                      {campaign.endDate ? formatDateTime(campaign.endDate) : "Accès permanent (illimité)"}
+                    </span>
+                  </div>
+
+                  {campaign.timeZone ? (
+                    <div className="pt-1 flex justify-between text-[0.68rem] text-cream/40 border-t border-white/5">
+                      <span>Fuseau horaire :</span>
+                      <span className="font-mono">{campaign.timeZone}</span>
+                    </div>
+                  ) : null}
+                </div>
+
                 <div className="grid grid-cols-4 gap-2 text-center">
                   {[
                     { label: "Dest.", value: campaign.stats.recipients },
@@ -180,13 +235,31 @@ export function CampaignsList({ initial }: { initial: ClientCampaignSummary[] })
                     ))}
                 </div>
 
-                <div className="mt-auto flex flex-wrap gap-2 pt-1">
+                <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/5">
                   <Link href={`/admin/campaigns/${campaign.id}`} className="btn btn-gold btn-sm">
                     <Icon name="eye" className="h-4 w-4" /> Ouvrir
                   </Link>
                   <Link href={`/admin/campaigns/${campaign.id}?tab=reglages`} className="btn btn-ghost btn-sm">
                     <Icon name="edit" className="h-4 w-4" /> Modifier
                   </Link>
+
+                  <button
+                    type="button"
+                    className={cn(
+                      "btn btn-sm",
+                      campaign.status === "closed" ? "btn-outline-gold" : "btn-ghost",
+                    )}
+                    onClick={() => void toggleClose(campaign)}
+                    title={
+                      campaign.status === "closed"
+                        ? "Rouvrir l'accès aux liens de cette campagne"
+                        : "Clôturer manuellement cette campagne"
+                    }
+                  >
+                    <Icon name={campaign.status === "closed" ? "check" : "close"} className="h-4 w-4" />
+                    <span>{campaign.status === "closed" ? "Rouvrir" : "Clôturer"}</span>
+                  </button>
+
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => void generateLinks(campaign)}>
                     <Icon name="link" className="h-4 w-4" /> Liens
                   </button>
