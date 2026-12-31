@@ -1193,6 +1193,24 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
     }
 
     if (path === "settings/logo" && method === "POST") {
+      const contentType = request.headers.get("content-type") || "";
+
+      // Support 1 : Envoi par URL ou chemin web (JSON)
+      if (contentType.includes("application/json")) {
+        const payload = await body(request);
+        const url = str(payload.url).trim();
+        if (!url) return fail("L'adresse web du logo est obligatoire.");
+        const timestamp = Date.now();
+        const settings = await saveSettings({
+          logoAssetId: null,
+          logoData: url.startsWith("data:") ? url : null,
+          logoUrl: url.startsWith("data:") ? `/api/branding/logo?t=${timestamp}` : url,
+          logoUpdatedAt: new Date().toISOString(),
+        });
+        return json({ settings });
+      }
+
+      // Support 2 : Téléversement direct de fichier (multipart/form-data)
       let form: FormData;
       try {
         form = await request.formData();
@@ -1234,6 +1252,7 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
             mimeType,
             bytes: buffer.length,
             sha256: sha256(buffer),
+            dataBase64: base64,
             status: "validated",
             controlReport: control.report,
           })
@@ -1244,10 +1263,6 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
       }
 
       // 4. PERSISTANCE GARANTIE DANS POSTGRESQL :
-      // logoData contient le fichier encodé dans la base Neon,
-      // logoUrl pointe vers la route permanente /api/branding/logo.
-      // Même après fermeture, redémarrage ou extinction du serveur,
-      // le logo ne sera JAMAIS perdu !
       const timestamp = Date.now();
       const settings = await saveSettings({
         logoAssetId: assetRow?.id ?? null,

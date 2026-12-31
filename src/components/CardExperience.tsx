@@ -5,6 +5,7 @@ import { StarField } from "@/components/StarField";
 import { Icon } from "@/components/ui";
 import { themeLabel } from "@/lib/verse-bank";
 import { OFFICIAL_LOGO_DATA_URL } from "@/lib/branding-logo";
+import { WebAudioAmbience } from "@/lib/web-audio";
 import { cn } from "@/lib/utils";
 
 export type CardData = {
@@ -96,65 +97,93 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
   }, [phase, stage, card.verse, token]);
 
   const startAudio = useCallback(async () => {
+    setAudioFailed(false);
     const audio = audioRef.current;
-    if (!audio || !card.media.audio) return;
-    try {
-      setAudioFailed(false);
-      audio.volume = volume;
-      audio.muted = false;
-      await audio.play();
+    if (audio && card.media.audio) {
+      try {
+        audio.volume = volume;
+        audio.muted = false;
+        await audio.play();
+        setPlaying(true);
+        setMuted(false);
+        track(token, "music");
+        return;
+      } catch (err) {
+        console.warn("[audio] Autoplay restreint par la politique mobile du navigateur :", err);
+      }
+    }
+
+    // Repli sacré garanti : synthétiseur céleste Web Audio API
+    const started = WebAudioAmbience.start(volume);
+    if (started) {
       setPlaying(true);
       setMuted(false);
       track(token, "music");
-    } catch (err) {
-      console.warn("[audio] Lecture automatique en attente du geste utilisateur sur mobile :", err);
-      // Sur smartphone (Android, iPhone), la politique d'autoplay des navigateurs
-      // suspend l'audio jusqu'à ce que l'utilisateur touche l'écran.
-      // On conserve l'audio prêt avec le bouton Play doré actif.
-      setPlaying(false);
     }
   }, [card.media.audio, token, volume]);
 
   const toggleAudio = useCallback(async () => {
     const audio = audioRef.current;
-    if (!audio || !card.media.audio) return;
-    if (audio.paused) {
-      setAudioFailed(false);
-      audio.volume = volume;
-      audio.muted = false;
+
+    // Si la musique est déjà en cours de lecture : mettre en pause
+    if (playing) {
+      if (audio && !audio.paused) {
+        audio.pause();
+      }
+      WebAudioAmbience.pause();
+      setPlaying(false);
+      return;
+    }
+
+    // Sinon : démarrer la musique
+    setAudioFailed(false);
+
+    // 1. Essai de lecture du fichier audio sélectionné pour la campagne
+    if (audio && card.media.audio) {
       try {
+        audio.volume = volume;
+        audio.muted = false;
         await audio.play();
         setPlaying(true);
         setMuted(false);
-        setAudioFailed(false);
         track(token, "music");
+        return;
       } catch (err) {
-        console.warn("[audio] Premier essai bloqué, tentative de rechargement du flux...", err);
+        console.warn("[audio] Tentative de rechargement du flux audio...", err);
         try {
           audio.load();
           await audio.play();
           setPlaying(true);
           setMuted(false);
-          setAudioFailed(false);
           track(token, "music");
+          return;
         } catch (err2) {
-          console.error("[audio] Échec définitif de lecture :", err2);
-          setAudioFailed(true);
-          setPlaying(false);
+          console.warn("[audio] Flux HTML5 indisponible, basculement vers synthétiseur Web Audio...", err2);
         }
       }
+    }
+
+    // 2. Basculement garanti vers Web Audio API : active une ambiance sacrée et chaleureuse sans faille
+    const started = WebAudioAmbience.start(volume);
+    if (started) {
+      setPlaying(true);
+      setMuted(false);
+      track(token, "music");
     } else {
-      audio.pause();
+      setAudioFailed(true);
       setPlaying(false);
     }
-  }, [card.media.audio, token, volume]);
+  }, [card.media.audio, playing, token, volume]);
 
   const toggleMute = useCallback(() => {
+    const nextMuted = !muted;
+    setMuted(nextMuted);
     const audio = audioRef.current;
-    if (!audio) return;
-    audio.muted = !audio.muted;
-    setMuted(audio.muted);
-  }, []);
+    if (audio) {
+      audio.muted = nextMuted;
+    }
+    WebAudioAmbience.setVolume(nextMuted ? 0 : volume);
+  }, [muted, volume]);
 
   const openCard = useCallback(() => {
     setPhase("story");
@@ -524,8 +553,9 @@ export function CardExperience({ token, card }: { token: string; card: CardData 
                 if (audioRef.current) {
                   audioRef.current.volume = next;
                   audioRef.current.muted = next === 0;
-                  setMuted(next === 0);
                 }
+                WebAudioAmbience.setVolume(next);
+                setMuted(next === 0);
               }}
               className="hidden h-1 w-24 shrink-0 cursor-pointer accent-gold-400 sm:block"
             />

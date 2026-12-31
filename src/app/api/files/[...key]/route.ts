@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, readFileSync, statSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import path from "path";
 import { or, eq, ilike } from "drizzle-orm";
 import { UPLOAD_ROOT, persistBuffer } from "@/lib/media";
@@ -18,7 +18,7 @@ function resolveKey(segments: string[]): string | null {
   if (!key) return null;
   const full = path.resolve(UPLOAD_ROOT, key.replace(/[^a-zA-Z0-9._/-]/g, ""));
   if (!full.startsWith(path.resolve(UPLOAD_ROOT))) return null;
-  if (!existsSync(/* turbopackIgnore: true */ full) || !statSync(/* turbopackIgnore: true */ full).isFile()) return null;
+  if (!existsSync(/* turbopackIgnore: true */ full)) return null;
   return full;
 }
 
@@ -92,44 +92,18 @@ export async function GET(request: Request, ctx: { params: Promise<{ key?: strin
   const rawKey = segments.join("/");
   const lastSeg = segments[segments.length - 1] || "";
 
-  // 1. Chercher d'abord le fichier sur le disque local
+  // 1. Chercher d'abord le fichier sur le disque local avec lecture de buffer robuste
   const full: string | null = resolveKey(segments);
 
   if (full) {
-    const stat = statSync(/* turbopackIgnore: true */ full);
-    const type = TYPES[path.extname(full).toLowerCase()] ?? "application/octet-stream";
-    const range = request.headers.get("range");
-
-    if (range) {
-      const match = /bytes=(\d*)-(\d*)/.exec(range);
-      const start = match?.[1] ? parseInt(match[1], 10) : 0;
-      const end = match?.[2] ? Math.min(parseInt(match[2], 10), stat.size - 1) : stat.size - 1;
-      if (start >= stat.size || end < start) {
-        return new Response(null, { status: 416, headers: { "content-range": `bytes */${stat.size}` } });
-      }
-      const stream = createReadStream(/* turbopackIgnore: true */ full, { start, end });
-      return new Response(stream as unknown as ReadableStream, {
-        status: 206,
-        headers: {
-          "content-type": type,
-          "content-length": String(end - start + 1),
-          "content-range": `bytes ${start}-${end}/${stat.size}`,
-          "accept-ranges": "bytes",
-          "cache-control": "public, max-age=31536000, immutable",
-        },
-      });
+    try {
+      const buffer = readFileSync(/* turbopackIgnore: true */ full);
+      const ext = path.extname(full).toLowerCase();
+      const mimeType = TYPES[ext] ?? "application/octet-stream";
+      return sliceBufferForRange(buffer, mimeType, request.headers.get("range"));
+    } catch (err) {
+      console.warn("[files] Erreur lecture disque :", err);
     }
-
-    const stream = createReadStream(/* turbopackIgnore: true */ full);
-    return new Response(stream as unknown as ReadableStream, {
-      status: 200,
-      headers: {
-        "content-type": type,
-        "content-length": String(stat.size),
-        "accept-ranges": "bytes",
-        "cache-control": "public, max-age=86400, stale-while-revalidate=604800",
-      },
-    });
   }
 
   // 2. Si le fichier physique est absent du disque (Vercel ou conteneur redémarré),
@@ -177,7 +151,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ key?: strin
     console.error("[files] Erreur lecture PostgreSQL :", err);
   }
 
-  // 3. Replis de secours intelligents garantissant zéro image ou logo brisé :
+  // 3. Replis de secours intelligents garantissant zéro image, audio ou logo brisé :
   const isLogo = segments.some((s) => s.toLowerCase().includes("logo"));
   if (isLogo) {
     try {
@@ -192,7 +166,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ key?: strin
     } catch {
       /* silencieux */
     }
-    // Logo officiel original garanti en mémoire (zéro dépendance disque)
+    // Logo officiel garanti en mémoire
     const buf = Buffer.from(OFFICIAL_LOGO_BASE64, "base64");
     return sliceBufferForRange(buf, "image/png", request.headers.get("range"));
   }
@@ -218,4 +192,8 @@ export async function GET(request: Request, ctx: { params: Promise<{ key?: strin
   }
 
   return new Response("Fichier introuvable", { status: 404 });
+}
+
+export async function HEAD(request: Request, ctx: { params: Promise<{ key?: string[] }> }) {
+  return GET(request, ctx);
 }

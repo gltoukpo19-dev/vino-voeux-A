@@ -144,12 +144,12 @@ export function SettingsPanel({ initial }: { initial: ClientSettings }) {
               )}
             </div>
             <div className="min-w-[220px] flex-1 space-y-3">
-              <label className="btn btn-gold w-full cursor-pointer">
+              <label className="btn btn-gold w-full cursor-pointer text-xs">
                 {logoBusy ? <Spinner className="h-4 w-4" /> : <Icon name="upload" className="h-4 w-4" />}
-                {logoBusy ? "Enregistrement permanent..." : "Téléverser le logo original"}
+                {logoBusy ? "Enregistrement permanent..." : "Téléverser votre logo officiel (PNG, JPG, SVG)"}
                 <input
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
+                  accept="image/*,.png,.jpg,.jpeg,.webp,.svg"
                   className="hidden"
                   onChange={(event) => {
                     const file = event.target.files?.[0];
@@ -159,33 +159,51 @@ export function SettingsPanel({ initial }: { initial: ClientSettings }) {
                 />
               </label>
 
-              {settings.logoData ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost w-full text-xs"
-                  onClick={resetLogo}
-                  disabled={logoBusy}
-                >
-                  <Icon name="refresh" className="h-3.5 w-3.5" />
-                  Restaurer le logo officiel par défaut
-                </button>
-              ) : null}
-
-              <Field label="…ou chemin statique / URL externe">
+              <Field label="…ou coller l'adresse web / lien externe de votre logo">
                 <input
-                  className="input text-xs"
+                  className="input text-xs font-mono"
                   value={
                     settings.logoUrl.startsWith("data:")
                       ? "/api/branding/logo"
                       : settings.logoUrl
                   }
                   onChange={(event) => setSettings({ ...settings, logoUrl: event.target.value })}
-                  placeholder="/branding/vino-esvi-logo.jpg ou https://..."
+                  placeholder="https://.../mon-logo-officiel.png ou /branding/vino-esvi-logo.png"
                 />
               </Field>
-              <button type="button" className="btn btn-ghost w-full text-xs" disabled={busy} onClick={() => void save()}>
-                <Icon name="check" className="h-4 w-4" /> Enregistrer le chemin
+              <button
+                type="button"
+                className="btn btn-ghost w-full text-xs"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const res = await api.post<{ settings: ClientSettings }>("/api/settings/logo", {
+                      url: settings.logoUrl,
+                    });
+                    setSettings(res.settings);
+                    notify("Logo officiel mis à jour avec succès !");
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : "Erreur", "error");
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <Icon name="check" className="h-4 w-4" /> Enregistrer cette adresse comme logo officiel
               </button>
+
+              {settings.logoData ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost w-full text-xs text-cream/60"
+                  onClick={resetLogo}
+                  disabled={logoBusy}
+                >
+                  <Icon name="refresh" className="h-3.5 w-3.5" />
+                  Réinitialiser au logo par défaut
+                </button>
+              ) : null}
             </div>
           </div>
 

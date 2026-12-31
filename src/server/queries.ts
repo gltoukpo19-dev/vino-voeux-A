@@ -232,10 +232,10 @@ export async function getCardByToken(token: string): Promise<CardPayload | null>
     media: {
       photo: assetUrl(photo) || "/demo/carte-etoiles.jpg",
       video: assetUrl(video),
-      audio: assetUrl(audio),
+      audio: assetUrl(audio) || "/audio/ambiance-vino.wav",
       logo:
-        (logo ? assetUrl(logo) : null) ||
         settings.logoData ||
+        (logo ? assetUrl(logo) : null) ||
         settings.logoUrl ||
         "/branding/vino-esvi-logo.png",
       photoTitle: photo?.title ?? null,
