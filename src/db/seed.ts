@@ -172,18 +172,37 @@ async function seed() {
     console.log(`[seed] compte administrateur créé : ${email}`);
   }
 
-  /* 2. Banque de versets --------------------------------------------- */
-  if (await isEmpty(verses)) {
-    await db.insert(verses).values(
-      VERSE_SEED.map((v) => ({
-        theme: v.theme,
-        reference: v.reference,
-        text: v.text,
-        translation: DEFAULT_TRANSLATION,
-        license: DEFAULT_LICENSE,
-      })),
+  /* 2. Banque de versets (multi-traductions : LSG, BJ, BDS, S21) --- */
+  const existingVerses = await db
+    .select({ reference: verses.reference, translation: verses.translation })
+    .from(verses);
+  const existingSet = new Set(
+    existingVerses.map(
+      (v) => `${v.reference.toLowerCase().trim()}::${v.translation.toLowerCase().trim()}`,
+    ),
+  );
+  const toInsert = VERSE_SEED.filter(
+    (v) =>
+      !existingSet.has(
+        `${v.reference.toLowerCase().trim()}::${(v.translation || DEFAULT_TRANSLATION).toLowerCase().trim()}`,
+      ),
+  );
+  if (toInsert.length > 0) {
+    for (let i = 0; i < toInsert.length; i += 50) {
+      const batch = toInsert.slice(i, i + 50);
+      await db.insert(verses).values(
+        batch.map((v) => ({
+          theme: v.theme,
+          reference: v.reference,
+          text: v.text,
+          translation: v.translation || DEFAULT_TRANSLATION,
+          license: v.license || DEFAULT_LICENSE,
+        })),
+      );
+    }
+    console.log(
+      `[seed] ${toInsert.length} nouveau(x) verset(s) multi-traductions importé(s) (BJ, BDS, LSG, S21)`,
     );
-    console.log(`[seed] ${VERSE_SEED.length} versets importés (Louis Segond 1910, domaine public)`);
   }
 
   const existingSettings = await db

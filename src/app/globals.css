@@ -224,6 +224,11 @@ body {
   background: rgba(60, 100, 200, 0.18);
   color: #bcd4ff;
 }
+.badge-purple {
+  border-color: rgba(190, 140, 255, 0.45);
+  background: rgba(120, 70, 220, 0.2);
+  color: #e2cbff;
+}
 .badge-muted {
   color: rgba(247, 243, 234, 0.65);
 }

@@ -135,8 +135,10 @@ uploads/                         fichiers importés (créé automatiquement)
 - Message de vœux : **300 mots maximum** (compteur côté interface et contrôle côté serveur).
 - Médias : **contrôle avant enregistrement** (extension, type MIME, taille maximale, signature
   binaire réelle du fichier). Présentation au choix : photo seule, vidéo seule, ou les deux.
-- Versets : sélection automatique selon les thèmes de la campagne, **même verset conservé** pour une
-  personne à chaque consultation, **répétitions évitées** tant que la banque le permet.
+- Versets : **banque multi-traductions enrichie** (Bible de Jérusalem - BJ, Bible du Semeur - BDS,
+  Segond 21 - S21, Louis Segond 1910 - LSG) sur 11 thèmes spirituels, **mode comparateur synoptique**
+  pour approfondir les passages selon différentes versions, sélection automatique anti-répétition et
+  même verset conservé à chaque consultation.
 - Distribution **manuelle** : quatre états suivis — lien généré → message préparé → message partagé
   par l'administrateur → carte consultée par le destinataire. Le statut « partagé » n'est pas une
   confirmation technique de remise par WhatsApp.

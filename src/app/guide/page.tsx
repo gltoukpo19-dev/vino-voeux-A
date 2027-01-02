@@ -477,7 +477,7 @@ git pull && npm install && npx drizzle-kit push && npm run build && pm2 restart 
                   ["« Erreur 413 » à l'import d'un audio MP3 ou d'une vidéo", "Le fichier dépasse la limite d'envoi direct de votre hébergeur (Vercel plafonne à 4,5 Mo ; Nginx à 1 Mo par défaut). Solution immédiate : dans /admin/medias, utilisez l'onglet « Ajouter manuellement par Lien / URL » pour lier votre MP3 (Dropbox, Google Drive, S3/Cloudinary, ou dossier /public/audio/) sans limite de taille. Sur Nginx, ajoutez 'client_max_body_size 250M;'."],
                   ["La musique ne démarre pas", "Normal sur le premier chargement sans geste de l'utilisateur : le bouton « Ouvrir ma carte » / « Écouter mon message » lance l'audio. La carte reste complète sans son."],
                   ["Le logo ne se met pas à jour", "Videz le cache du service worker (DevTools → Application → Unregister) et rechargez."],
-                  ["Un verset manque pour un thème", "Banque de versets → « Restaurer le fonds », ou ajoutez le verset avec sa traduction et sa licence."],
+                  ["Un verset manque pour un thème", "Banque de versets → « Enrichir / Réinitialiser le fonds » : cela importe automatiquement les versets dans toutes les versions (Bible de Jérusalem, Semeur, Segond) sans toucher à vos versets personnalisés."],
                   ["Numéro WhatsApp refusé", "Saisissez l'indicatif international (ex. +229 01 97 45 12 03) ou définissez l'indicatif par défaut dans Paramètres."],
                 ].map(([problem, solution]) => (
                   <li key={problem} className="panel-soft p-4">

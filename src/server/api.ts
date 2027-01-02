@@ -1,4 +1,4 @@
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, ilike, inArray, or } from "drizzle-orm";
 import * as XLSX from "xlsx";
 import { db } from "@/db";
 import {
@@ -30,7 +30,14 @@ import {
   parseInputDateTime,
 } from "@/lib/utils";
 import { makeToken, sha256 } from "@/lib/server-utils";
-import { THEMES, THEME_IDS, VERSE_SEED, DEFAULT_LICENSE, DEFAULT_TRANSLATION } from "@/lib/verse-bank";
+import {
+  THEMES,
+  THEME_IDS,
+  VERSE_SEED,
+  BIBLE_TRANSLATIONS,
+  DEFAULT_LICENSE,
+  DEFAULT_TRANSLATION,
+} from "@/lib/verse-bank";
 import { assignVersesForRecipients, candidateVerses, chooseVerse, reassignAllVerses, usedVerseCounts } from "@/lib/verses";
 import { buildWhatsappMessage, defaultTemplate, whatsappApiLink, whatsappLink } from "@/lib/whatsapp";
 import {
@@ -201,7 +208,12 @@ async function generateLinksForCampaign(campaignId: string, baseUrl: string) {
   }
 
   if (campaign.autoVerse && needVerse.length) {
-    const mapping = await assignVersesForCampaign(campaignId, campaign.themes, needVerse);
+    const mapping = await assignVersesForCampaign(
+      campaignId,
+      campaign.themes,
+      needVerse,
+      campaign.verseTranslation,
+    );
     await Promise.all(
       Object.entries(mapping).map(([id, verseId]) =>
         db.update(recipients).set({ verseId, updatedAt: new Date() }).where(eq(recipients.id, id)),
@@ -216,8 +228,9 @@ async function assignVersesForCampaign(
   campaignId: string,
   themes: string[],
   keys: Array<{ id: string; key: string }>,
+  translation?: string | null,
 ) {
-  return assignVersesForRecipients(campaignId, themes, keys);
+  return assignVersesForRecipients(campaignId, themes, keys, translation);
 }
 
 /* ------------------------------------------------------------------ */
@@ -263,7 +276,7 @@ async function createRecipient(payload: Record<string, unknown>, baseUrl: string
   const token = makeToken(10);
   let verseId: string | null = null;
   if (campaign.autoVerse) {
-    const candidates = await candidateVerses(campaign.themes);
+    const candidates = await candidateVerses(campaign.themes, campaign.verseTranslation);
     const used = await usedVerseCounts(campaign.id);
     verseId = chooseVerse(candidates, campaign.id, internalCode, used)?.id ?? null;
   }
@@ -586,7 +599,11 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
     if (seg[0] === "campaigns" && seg[1] && seg[2] === "verses" && method === "POST") {
       const [campaign] = await db.select().from(campaigns).where(eq(campaigns.id, seg[1])).limit(1);
       if (!campaign) return fail("Campagne introuvable.", 404);
-      const assigned = await reassignAllVerses(campaign.id, campaign.themes);
+      const assigned = await reassignAllVerses(
+        campaign.id,
+        campaign.themes,
+        campaign.verseTranslation,
+      );
       return json({ ok: true, assigned });
     }
 
@@ -603,7 +620,7 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
         return json({ card, preview: true, token: sample.token });
       }
       const assets = await loadAssets([campaign.photoAssetId, campaign.videoAssetId, campaign.audioAssetId]);
-      const candidates = await candidateVerses(campaign.themes);
+      const candidates = await candidateVerses(campaign.themes, campaign.verseTranslation);
       const demoVerse = candidates.length ? candidates[0] : null;
       const settings = await getSettings();
       return json({
@@ -1096,12 +1113,34 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
     if (path === "verses" && method === "GET") {
       const url = new URL(request.url);
       const theme = url.searchParams.get("theme");
+      const translation = url.searchParams.get("translation");
+      const q = url.searchParams.get("q");
+
+      const conditions = [];
+      if (theme && theme !== "all") {
+        conditions.push(eq(verses.theme, theme));
+      }
+      if (translation && translation !== "all") {
+        conditions.push(ilike(verses.translation, `%${translation.trim()}%`));
+      }
+      if (q && q.trim()) {
+        const like = `%${q.trim()}%`;
+        conditions.push(
+          or(
+            ilike(verses.reference, like),
+            ilike(verses.text, like),
+            ilike(verses.translation, like),
+          ),
+        );
+      }
+
+      const whereClause = conditions.length ? and(...conditions) : undefined;
       const rows = await db
         .select()
         .from(verses)
-        .where(theme ? eq(verses.theme, theme) : undefined)
+        .where(whereClause)
         .orderBy(verses.theme, verses.reference);
-      return json({ verses: rows, themes: THEMES });
+      return json({ verses: rows, themes: THEMES, translations: BIBLE_TRANSLATIONS });
     }
 
     if (path === "verses" && method === "POST") {
@@ -1126,19 +1165,33 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
     }
 
     if (path === "verses/reseed" && method === "POST") {
-      const existing = await db.select({ reference: verses.reference }).from(verses);
-      const known = new Set(existing.map((v) => v.reference));
-      const missing = VERSE_SEED.filter((v) => !known.has(v.reference));
+      const existing = await db
+        .select({ reference: verses.reference, translation: verses.translation })
+        .from(verses);
+      const known = new Set(
+        existing.map(
+          (v) => `${v.reference.toLowerCase().trim()}::${v.translation.toLowerCase().trim()}`,
+        ),
+      );
+      const missing = VERSE_SEED.filter(
+        (v) =>
+          !known.has(
+            `${v.reference.toLowerCase().trim()}::${(v.translation || DEFAULT_TRANSLATION).toLowerCase().trim()}`,
+          ),
+      );
       if (missing.length) {
-        await db.insert(verses).values(
-          missing.map((v) => ({
-            theme: v.theme,
-            reference: v.reference,
-            text: v.text,
-            translation: DEFAULT_TRANSLATION,
-            license: DEFAULT_LICENSE,
-          })),
-        );
+        for (let i = 0; i < missing.length; i += 50) {
+          const batch = missing.slice(i, i + 50);
+          await db.insert(verses).values(
+            batch.map((v) => ({
+              theme: v.theme,
+              reference: v.reference,
+              text: v.text,
+              translation: v.translation || DEFAULT_TRANSLATION,
+              license: v.license || DEFAULT_LICENSE,
+            })),
+          );
+        }
       }
       return json({ ok: true, added: missing.length });
     }
@@ -1309,19 +1362,33 @@ export async function handleApi(ctx: RouteContext): Promise<Response> {
     }
 
     if (path === "settings/reseed" && method === "POST") {
-      const existing = await db.select({ reference: verses.reference }).from(verses);
-      const known = new Set(existing.map((v) => v.reference));
-      const missing = VERSE_SEED.filter((v) => !known.has(v.reference));
+      const existing = await db
+        .select({ reference: verses.reference, translation: verses.translation })
+        .from(verses);
+      const known = new Set(
+        existing.map(
+          (v) => `${v.reference.toLowerCase().trim()}::${v.translation.toLowerCase().trim()}`,
+        ),
+      );
+      const missing = VERSE_SEED.filter(
+        (v) =>
+          !known.has(
+            `${v.reference.toLowerCase().trim()}::${(v.translation || DEFAULT_TRANSLATION).toLowerCase().trim()}`,
+          ),
+      );
       if (missing.length) {
-        await db.insert(verses).values(
-          missing.map((v) => ({
-            theme: v.theme,
-            reference: v.reference,
-            text: v.text,
-            translation: DEFAULT_TRANSLATION,
-            license: DEFAULT_LICENSE,
-          })),
-        );
+        for (let i = 0; i < missing.length; i += 50) {
+          const batch = missing.slice(i, i + 50);
+          await db.insert(verses).values(
+            batch.map((v) => ({
+              theme: v.theme,
+              reference: v.reference,
+              text: v.text,
+              translation: v.translation || DEFAULT_TRANSLATION,
+              license: v.license || DEFAULT_LICENSE,
+            })),
+          );
+        }
       }
       return json({ ok: true, added: missing.length });
     }

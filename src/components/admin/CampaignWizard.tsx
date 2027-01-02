@@ -6,7 +6,7 @@ import { Field, Icon, ProgressBar, SectionTitle, Spinner, useToast } from "@/com
 import { StarField } from "@/components/StarField";
 import { api } from "@/lib/client-api";
 import type { ClientAsset, ClientCampaign } from "@/lib/client-types";
-import { THEMES } from "@/lib/verse-bank";
+import { THEMES, BIBLE_TRANSLATIONS } from "@/lib/verse-bank";
 import { DEFAULT_WHATSAPP_TEMPLATE } from "@/lib/whatsapp";
 import {
   MAX_MESSAGE_WORDS,
@@ -619,22 +619,65 @@ export function CampaignWizard({
                 </div>
               </div>
 
-              <div className="panel-soft space-y-2 p-4 text-sm">
-                <p className="flex items-center gap-2 text-cream/80">
-                  <Icon name="book" className="h-4 w-4 text-gold-300" />
-                  {availableVerses} verset(s) disponible(s) pour les thèmes sélectionnés.
-                </p>
-                <p className="text-xs text-cream/55">
-                  Traduction par défaut : <span className="text-gold-200">{form.verseTranslation}</span> — Louis Segond
-                  1910 est dans le domaine public, ce qui autorise librement son intégration. Toute autre traduction
-                  doit être vérifiée (licence) avant usage.
-                </p>
+              <div className="panel-soft space-y-3 p-4 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-2 text-cream/90 font-medium">
+                    <Icon name="book" className="h-4 w-4 text-gold-300" />
+                    <span>{availableVerses} verset(s) disponible(s) pour les thèmes sélectionnés</span>
+                  </p>
+                  <span className="badge badge-gold text-xs">Multi-traductions</span>
+                </div>
+
+                <Field
+                  label="Traduction biblique pour cette campagne"
+                  hint="Choisissez une version de référence ou laissez « Toutes les traductions » pour un panachage équilibré."
+                >
+                  <select
+                    className="select text-xs"
+                    value={
+                      BIBLE_TRANSLATIONS.some((t) => form.verseTranslation.includes(t.name))
+                        ? BIBLE_TRANSLATIONS.find((t) => form.verseTranslation.includes(t.name))?.name ?? ""
+                        : form.verseTranslation.toLowerCase().includes("toutes")
+                          ? "Toutes les traductions"
+                          : "autre"
+                    }
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === "Toutes les traductions") {
+                        set("verseTranslation", "Toutes les traductions (LSG, BJ, BDS)");
+                      } else if (v === "autre") {
+                        set("verseTranslation", "");
+                      } else {
+                        set("verseTranslation", v);
+                      }
+                    }}
+                  >
+                    <option value="Toutes les traductions">
+                      Toutes les traductions (mélange équilibré : Bible de Jérusalem, Semeur, Segond)
+                    </option>
+                    {BIBLE_TRANSLATIONS.map((tr) => (
+                      <option key={tr.id} value={tr.name}>
+                        {tr.name} ({tr.code}) — {tr.publisher}
+                      </option>
+                    ))}
+                    <option value="autre">Mention personnalisée...</option>
+                  </select>
+                </Field>
+
+                <Field
+                  label="Mention de traduction affichée sur la carte"
+                  hint="Cette mention apparaîtra sous la référence du verset sur la carte du destinataire."
+                >
+                  <input
+                    className="input text-xs"
+                    value={form.verseTranslation}
+                    onChange={(event) => set("verseTranslation", event.target.value)}
+                    placeholder="ex: Bible de Jérusalem, Bible du Semeur, Louis Segond..."
+                  />
+                </Field>
+
                 {errors.verses ? <p className="text-xs text-rose-300">{errors.verses}</p> : null}
               </div>
-
-              <Field label="Mention de traduction affichée sur la carte">
-                <input className="input" value={form.verseTranslation} onChange={(event) => set("verseTranslation", event.target.value)} />
-              </Field>
             </div>
           ) : null}
 
